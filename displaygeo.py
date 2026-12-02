@@ -306,11 +306,9 @@ class TouchUI:
             elif y < 192: self.metric = not self.metric
             elif y < 256: self.local = not self.local
             else: self.distance = (self.distance + 1) % 3
-        elif self.page == 1:
-            self.page = 0
         elif y < 28 and x > 365: self.metric = not self.metric
         elif y < 120: self.county_full = not self.county_full
-        elif y < 180: self.page = 1
+        elif y < 180: return
         elif y < 230: self.local = not self.local
         elif y < 275: self.distance = (self.distance + 1) % 3
         else: status_cycle.advance()
@@ -359,6 +357,10 @@ class TouchUI:
                     return px,py
                 while True:
                     now = time.monotonic()
+                    if self.pending and not down and now-self.pending[0] >= .30:
+                        _,px,py = self.pending
+                        self.pending = None
+                        self.tap(px,py)
                     if not select.select([device.fd],[],[],.025)[0]: continue
                     for event in device.read():
                         if event.type == e.EV_ABS:
@@ -385,23 +387,22 @@ class TouchUI:
                                     continue
                                 if abs(px-sx)>90 and abs(py-sy)<100:
                                     self.pending=None
-                                    self.page=(self.page+(1 if px<sx else -1))%3
+                                    self.page=0 if self.page else 2
                                     self.redraw.set()
                                 elif now-t>=.8:
                                     self.pending=None
                                     self.page=0
                                     self.instructions_until=now+30
                                     self.redraw.set()
-                                elif self.pending and now-self.pending[0]<=.35 and abs(px-self.pending[1])<50 and abs(py-self.pending[2])<50:
-                                    _,_,_,previous = self.pending
-                                    (self.county_full,self.metric,self.local,self.distance,self.page,status_cycle.manual_index) = previous
+                                elif self.pending and t-self.pending[0]<=.30:
                                     self.pending=None
                                     self.dim=(self.dim+1)%6
                                     self.redraw.set()
                                 else:
-                                    previous = (self.county_full,self.metric,self.local,self.distance,self.page,status_cycle.manual_index)
-                                    self.pending=(now,px,py,previous)
-                                    self.tap(px,py)
+                                    if self.pending:
+                                        _,old_x,old_y = self.pending
+                                        self.tap(old_x,old_y)
+                                    self.pending=(now,px,py)
             except (OSError, ValueError) as err:
                 print(f"Touchscreen: {err}", flush=True)
             finally:
@@ -441,19 +442,15 @@ def generateLCDImage(geo_display):
 
     ui = getattr(geo_display, "touch_ui", None)
     if ui and ui.active and time.monotonic() < ui.instructions_until:
-        lines = [("Touchscreen controls", 32), ("Tap county: name / abbreviation", 23), ("Tap speed: mph / km/h", 23), ("Tap clock: UTC / local", 23), ("Tap entry: time / miles / km", 23), ("Tap grid: details; status: next", 23), ("Double tap: brightness / red", 23), ("Swipe: pages; hold: help / exit", 23)]
+        lines = [("Touchscreen controls", 32), ("Tap county: name / abbreviation", 23), ("Tap speed: mph / km/h", 23), ("Tap clock: UTC / local", 23), ("Tap entry: time / miles / km", 23), ("Tap status: next reading", 23), ("Double tap: brightness / red", 23), ("Swipe: settings; hold: help / exit", 23)]
         for i, (line, size) in enumerate(lines):
             font = fit_text(draw, line, FONT_BOLD if i == 0 else FONT_REGULAR, size, WIDTH-12)
             draw.text((WIDTH//2, 20+i*39), line, font=font, fill="white", anchor="mm")
         return apply_night_mode(img, ui)
-    if ui and ui.active and ui.page:
-        if ui.page == 2:
-            lines = ["Settings — tap to return", "County: " + ("Name/state" if ui.county_full else "Abbreviation"),
-                     "Units: " + ("km/h" if ui.metric else "mph"), "Clock: " + ("Local" if ui.local else "UTC"),
-                     "Entry: " + ("Time","Miles","Kilometers")[ui.distance]]
-        else:
-            lines = ["County details — tap to return", county, county_abbr + " / " + grid,
-                     geo_display.get_gps_status(), "Entered: " + geo_display.get_entered_at() + " Z"]
+    if ui and ui.active and ui.page == 2:
+        lines = ["Settings — tap to return", "County: " + ("Name/state" if ui.county_full else "Abbreviation"),
+                 "Units: " + ("km/h" if ui.metric else "mph"), "Clock: " + ("Local" if ui.local else "UTC"),
+                 "Entry: " + ("Time","Miles","Kilometers")[ui.distance]]
         for n,line in enumerate(lines):
             font = fit_text(draw,line,FONT_REGULAR,27,WIDTH-20)
             draw.text((10,n*64+15),line,font=font,fill="white")
