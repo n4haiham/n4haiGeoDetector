@@ -25,10 +25,29 @@ class GeoState:
         self.fix = 0
         self.sats = 0
         self.last_tpv = None
+        self.last_position = None
         self.utc = None
         self.utc_tick = None
         os.makedirs(data, exist_ok=True)
         self.county_log = os.path.join(data, "county_entries.csv")
+
+    def location_snapshot(self):
+        with self.lock:
+            now = time.monotonic()
+            age = None if self.last_position is None else max(0, int(now-self.last_position))
+            valid = self.fix >= 2 and age is not None and now-self.last_position <= 15
+            return {
+                "state": self.state or None,
+                "county_name": self.county if self.abbr not in ("UNK", "-", "") else None,
+                "county_abbreviation": self.abbr if self.abbr not in ("UNK", "-", "") else None,
+                "grid_square": self.grid if self.grid != "------" else None,
+                "entered_at_utc": self.entered.isoformat().replace("+00:00", "Z") if self.entered else None,
+                "seconds_in_county": max(0, int(now-self.entered_tick)) if self.entered_tick is not None else None,
+                "gps_valid": valid,
+                "gps_fix": self.fix,
+                "satellites": self.sats,
+                "position_age_seconds": age,
+            }
 
     def gps_now(self):
         if self.utc is None or self.utc_tick is None or time.monotonic()-self.utc_tick > 15:
@@ -87,12 +106,18 @@ class GeoState:
             if not (-180<=xy[0]<=180 and -90<=xy[1]<=90): return
             grid=self.engine.calcGridSquare(xy)
             county=self.engine.findCAIC(xy)
-            if county is None:return
+            self.last_position = time.monotonic()
             if grid!=self.last_grid:
                 self.grid_flash=time.monotonic()+1
                 self.last_grid=grid
             self.grid=grid
+            if county is None:
+                self.county, self.abbr, self.state = "Unknown", "UNK", ""
+                self.identity = self.entered = self.entered_tick = None
+                return
             ident=(county.state_abbr,county.abbr,county.name)
+            if ident != self.identity:
+                self.entered = self.entered_tick = None
             self.county,self.abbr,self.state=county.name,county.abbr,county.state_abbr
             stamp=self.gps_now()
             if ident!=self.identity and county.abbr not in ("UNK","-","") and stamp:
@@ -131,7 +156,7 @@ def main():
     mirror=None
     try:
         if args.history_port:
-            server=make_server(state.county_log,"0.0.0.0",args.history_port,state.lock)
+            server=make_server(state.county_log,"0.0.0.0",args.history_port,state.lock,location_provider=state.location_snapshot)
             threading.Thread(target=server.serve_forever,daemon=True).start()
         if args.hdmi_device:mirror=HDMIMirror(args.hdmi_device)
         while True:
