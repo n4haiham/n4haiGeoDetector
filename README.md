@@ -134,6 +134,27 @@ A `#?` SHM source indicates chrony has not selected valid GPS time. Verify gpsd 
 
 Open `http://PI_IP:8081/`. County changes in the past 24 hours appear newest first. Download CSV to export that same period chronologically. Startup events are not shown on the table; data persists across service restarts. The web server is intended for trusted LANs only and has no authentication.
 
+## Live location dashboard and REST API
+
+The existing HTTP server also exposes the current GPS-derived location. Use the configured HISTORY_PORT (default 8081). No additional dependencies or Internet connection are required.
+
+| Endpoint | Purpose |
+| --- | --- |
+| `/location` | HTML dashboard, refreshes every 5 seconds |
+| `/api/v1/location` | Read-only JSON snapshot |
+| `/` | County history |
+| `/counties.csv` | History CSV download |
+
+On the Pi:
+
+```bash
+curl -s http://localhost:8081/api/v1/location
+```
+
+From another device, replace localhost with the Pi IP or resolvable hostname (e.g. raspberrypi.local). The API returns state abbreviation, county_name, county_abbreviation, grid_square, entered_at_utc (ISO 8601 UTC), seconds_in_county, gps_valid, gps_fix, satellites and position_age_seconds. Unknown values are JSON null. HTTP 200 does not imply a valid GPS fix: check gps_valid, which becomes false when the fix is lost or the last position is more than 15 seconds old. Last-known values may remain available. County entry time is tracked in memory from the first observed county entry after application startup, not necessarily the actual historical crossing time. Clearing history does not reset live location.
+
+Applications may poll once per second. The endpoints are disabled when HISTORY_PORT=0. The server is unauthenticated HTTP for trusted local networks only; do not expose it to the Internet.
+
 ## Troubleshooting
 
 - No time or fix: `gpspipe -w -n 10`, `ls -l /dev/serial/by-id/`, sky view, and `systemctl status gpsd`.
