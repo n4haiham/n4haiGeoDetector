@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Native GeoDetector: gpsd JSON, original county/KML and LCD engine."""
+import math
 import argparse, csv, datetime as dt, json, os, socket, threading, time
 from arGeoDetector import arGeoDetector
 from displaygeo import generateLCDImage, write_fb, HDMIMirror
@@ -27,6 +28,8 @@ class GeoState:
         self.sats_visible = None
         self.last_tpv = None
         self.last_position = None
+        self.speed_mps = None
+        self.speed_tick = None
         self.utc = None
         self.utc_tick = None
         os.makedirs(data, exist_ok=True)
@@ -50,6 +53,12 @@ class GeoState:
                 "satellites_visible": self.sats_visible,
                 "position_age_seconds": age,
             }
+
+    def get_speed(self):
+        with self.lock:
+            if self.fix < 2 or self.speed_tick is None or time.monotonic()-self.speed_tick > 5:
+                return None
+            return self.speed_mps
 
     def gps_now(self):
         if self.utc is None or self.utc_tick is None or time.monotonic()-self.utc_tick > 15:
@@ -107,7 +116,13 @@ class GeoState:
             if kind!="TPV": return
             self.fix=int(msg.get("mode",0) or 0)
             self.last_tpv=time.monotonic()
-            if self.fix<2: return
+            if self.fix<2:
+                self.speed_mps = self.speed_tick = None
+                return
+            if "speed" in msg:
+                speed = msg["speed"]
+                self.speed_mps = float(speed) if isinstance(speed, (int, float)) and math.isfinite(speed) and speed >= 0 else None
+                self.speed_tick = time.monotonic()
             if msg.get("time"):
                 try:
                     self.utc=dt.datetime.fromisoformat(msg["time"].replace("Z","+00:00")).astimezone(UTC)
