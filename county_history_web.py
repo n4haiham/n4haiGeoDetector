@@ -4,6 +4,7 @@ import argparse
 import csv
 import datetime
 import html
+import json
 import os
 import secrets
 import shutil
@@ -72,7 +73,7 @@ background:#eee;color:#151719;border-radius:6px;text-decoration:none;font-weight
 .clear {{background:#b91c1c;color:white;border:0;border-radius:6px;padding:10px 16px;font:inherit;font-weight:600;cursor:pointer}}
 </style></head><body><h1>County changes</h1>
 <p>Last 24 hours · newest first · times in GMT · refreshes every 15 seconds</p>
-<a class="download" href="/counties.csv" download>Download CSV</a>
+<a class="download" href="/location">Current Location</a> <a class="download" href="/counties.csv" download>Download CSV</a>
 <form class="clear-form" method="post" action="/clear" onsubmit="return confirm('Are you sure you want to clear all county entries? A backup will be saved first.');">
 <input type="hidden" name="token" value="{html.escape(token, quote=True)}">
 <button class="clear" type="submit">Clear History</button></form>
@@ -108,7 +109,35 @@ def backup_and_clear(log_path):
     return backup
 
 
-def make_server(log_path, host, port, lock=None):
+def render_location(data):
+    def esc(value):
+        return html.escape(str(value)) if value is not None else "Unknown"
+    valid = data["gps_valid"]
+    status = "GPS valid" if valid else "GPS unavailable or stale — last known location"
+    elapsed = data["seconds_in_county"]
+    duration = "Unknown" if elapsed is None else f"{elapsed//3600:02d}:{elapsed//60%60:02d}:{elapsed%60:02d}"
+    fields = (("State", data["state"]), ("County abbreviation", data["county_abbreviation"]),
+              ("Maidenhead grid", data["grid_square"]), ("County entered (UTC)", data["entered_at_utc"]),
+              ("Elapsed since entry", duration), ("GPS fix", data["gps_fix"]),
+              ("Satellites", data["satellites"]), ("Position age (seconds)", data["position_age_seconds"]))
+    rows = "".join(f"<div><small>{esc(k)}</small><strong>{esc(v)}</strong></div>" for k,v in fields)
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="5"><title>Current location</title>
+<style>
+body {{background:#151719;color:#eee;font:16px system-ui,sans-serif;margin:24px}}
+main {{max-width:760px;margin:auto}} section {{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}}
+section div {{background:#25292d;padding:16px;border-radius:8px;overflow-wrap:anywhere}}
+small,strong {{display:block}} small {{color:#bbc4cd;margin-bottom:8px}} strong {{font-size:1.3rem}}
+a {{color:#9ed0ff;margin-right:16px}} .status {{color:{'#9ee6a8' if valid else '#ff9b9b'}}}
+</style></head><body><main><h1>N4HAI GeoDetector</h1>
+<p class="status">{status}</p><h2>{esc(data["county_name"])} · {esc(data["state"])}</h2>
+<section>{rows}</section><p>Refreshes every 5 seconds</p>
+<nav><a href="/">County history</a><a href="/api/v1/location">JSON API</a></nav>
+</main></body></html>"""
+
+
+def make_server(log_path, host, port, lock=None, location_provider=None):
     lock = lock or threading.Lock()
 
     token = secrets.token_urlsafe(32)
@@ -142,6 +171,20 @@ def make_server(log_path, host, port, lock=None):
 
         def do_GET(self):
             path = urlsplit(self.path).path
+            if path in ("/location", "/api/v1/location"):
+                if location_provider is None:
+                    self.send_error(503, "Live location unavailable")
+                    return
+                data = location_provider()
+                api = path == "/api/v1/location"
+                body = (json.dumps(data, indent=2) if api else render_location(data)).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8" if api else "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
             if path not in ("/", "/counties", "/counties.csv"):
                 self.send_error(404)
                 return
