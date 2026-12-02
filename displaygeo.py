@@ -7,7 +7,7 @@ Created on 5/22/2026
 """
 
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageChops
 import csv
 from functools import lru_cache
 import datetime
@@ -206,18 +206,70 @@ def cmd(c):
         return "n/a"
 
 
+def rgb565_bytes(img):
+    r, g, b = img.convert("RGB").split()
+    low = bytes(a | c for a, c in zip(g.point([(v & 0x1c) << 3 for v in range(256)]).tobytes(), b.point([v >> 3 for v in range(256)]).tobytes()))
+    high = bytes(a | c for a, c in zip(r.point([v & 0xf8 for v in range(256)]).tobytes(), g.point([v >> 5 for v in range(256)]).tobytes()))
+    buf = bytearray(img.width * img.height * 2)
+    buf[0::2], buf[1::2] = (low, high) if sys.byteorder == "little" else (high, low)
+    return buf
+
+
 def write_fb(img, device="/dev/fb0", flip_screen=False):
     if flip_screen:
         img = img.transpose(Image.Transpose.ROTATE_180)
-    img = img.convert("RGB")
-    # Convert channels using Pillow's C-level lookup tables, then interleave.
-    r, g, b = img.split()
-    low = Image.frombytes("L", img.size, bytes(a | c for a, c in zip(g.point([(v & 0x1c) << 3 for v in range(256)]).tobytes(), b.point([v >> 3 for v in range(256)]).tobytes())))
-    high = Image.frombytes("L", img.size, bytes(a | c for a, c in zip(r.point([v & 0xf8 for v in range(256)]).tobytes(), g.point([v >> 5 for v in range(256)]).tobytes())))
-    buf = bytearray(WIDTH * HEIGHT * 2)
-    buf[0::2], buf[1::2] = (low.tobytes(), high.tobytes()) if sys.byteorder == "little" else (high.tobytes(), low.tobytes())
     with open(device, "wb") as fb:
-        fb.write(buf)
+        fb.write(rgb565_bytes(img))
+
+
+class LCDRenderer:
+    """Compare physical frames and write only changed scanline bands."""
+    def __init__(self, device, flip=False):
+        self.device = device
+        self.flip = flip
+        self.previous = None
+        self.partial = os.environ.get("LCD_PARTIAL_UPDATES", "true").lower() != "false"
+        try:
+            with open("/sys/class/graphics/" + os.path.basename(device) + "/stride") as f:
+                self.partial = self.partial and int(f.read()) == WIDTH * 2
+        except (OSError, ValueError):
+            self.partial = False
+        print(f"LCD: partial updates {'enabled' if self.partial else 'disabled'}", flush=True)
+
+    def render(self, img):
+        physical = img.transpose(Image.Transpose.ROTATE_180) if self.flip else img
+        if self.previous is None:
+            write_fb(physical, self.device)
+        else:
+            diff = ImageChops.difference(physical, self.previous)
+            if diff.getbbox() is None:
+                return False
+            if self.partial:
+                # Merge adjacent dirty rows into contiguous writes, avoiding
+                # hundreds of small seeks and preserving framebuffer stride.
+                bands = []
+                for y in range(HEIGHT):
+                    if diff.crop((0, y, WIDTH, y+1)).getbbox():
+                        if bands and bands[-1][1] == y:
+                            bands[-1] = (bands[-1][0], y+1)
+                        else:
+                            bands.append((y, y+1))
+                try:
+                    with open(self.device, "r+b", buffering=0) as fb:
+                        for top, bottom in bands:
+                            data = rgb565_bytes(physical.crop((0, top, WIDTH, bottom)))
+                            fb.seek(top * WIDTH * 2)
+                            if fb.write(data) != len(data):
+                                raise OSError("short framebuffer write")
+                except OSError as err:
+                    print(f"LCD: partial write failed ({err}); using full frames", flush=True)
+                    self.partial = False
+                    write_fb(physical, self.device)
+            else:
+                write_fb(physical, self.device)
+        self.previous = physical.copy()
+        return True
+
 
 
 def fit_text(draw, text, font_path, start_size, max_width):
