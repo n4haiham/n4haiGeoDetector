@@ -238,6 +238,8 @@ class TouchUI:
     def __init__(self, flip=False):
         self.flip = flip
         self.active = False
+        self.instructions_until = 0
+        self.instructions_shown = False
         self.county_full = False
         self.metric = False
         self.local = False
@@ -292,7 +294,11 @@ class TouchUI:
                 start = None
                 down = False
                 last_point = None
+                if not self.instructions_shown:
+                    self.instructions_shown = True
+                    self.instructions_until = time.monotonic() + 5
                 self.active = True
+                self.redraw.set()
                 print(f"Touchscreen: connected {device.name} ({device.path})", flush=True)
                 def point():
                     px = (x-ax.min)*480/max(1,ax.max-ax.min)
@@ -377,6 +383,12 @@ def generateLCDImage(geo_display):
 
 
     ui = getattr(geo_display, "touch_ui", None)
+    if ui and ui.active and time.monotonic() < ui.instructions_until:
+        lines = [("Touchscreen controls", 32), ("Tap county: name / abbreviation", 23), ("Tap speed: mph / km/h", 23), ("Tap clock: UTC / local", 23), ("Tap entry: time / miles / km", 23), ("Tap grid: details; status: next", 23), ("Double tap: brightness / red", 23), ("Swipe: pages; hold: settings", 23)]
+        for i, (line, size) in enumerate(lines):
+            font = fit_text(draw, line, FONT_BOLD if i == 0 else FONT_REGULAR, size, WIDTH-12)
+            draw.text((WIDTH//2, 20+i*39), line, font=font, fill="white", anchor="mm")
+        return apply_night_mode(img, ui)
     if ui and ui.active and ui.page:
         if ui.page == 2:
             lines = ["Settings — tap to return", "County: " + ("Name/state" if ui.county_full else "Abbreviation"),
