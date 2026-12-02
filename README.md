@@ -1,498 +1,106 @@
-# n4haiGeoDetector
+# n4haiGeoDetector — native Raspberry Pi Python
 
-![LCD showing FAU, Fauquier, grid FM18aw, entry time, elapsed time, and GPS status](docs/images/lcd-sample.png)
+A GPS-powered county and Maidenhead locator for mobile amateur-radio operation. This edition runs as **native Python, without Docker**, alongside **gpsd** and **chrony** on Raspberry Pi OS. It reuses the project's existing KML county lookup and RGB565 LCD rendering.
 
-Provides city, county, state, and gridsquare location information on a Raspberry Pi equipped with a 3.5" LCD screen.  Other display options to be developed in the future.
+> **Development version:** This branch has not been hardware-tested on a Pi. Confirm your LCD controller, framebuffer pixel format, GPS fix, and chrony source before relying on it during a QSO party.
 
-The image above shows sample location and GPS status in the app's 480x320 LCD layout.
+## Features
 
-## Test the LCD directly on the Pi
+- GPS-derived county/city, contest abbreviation, state, and 6-character Maidenhead grid.
+- 480 × 320 LCD display; county highlight for 60 seconds, grid highlight for 1 second.
+- GPS UTC county entry time and elapsed time in the county.
+- Rotating status: IP, temperature, GPS fix and satellites, age of fix, undervoltage, uptime, disk, Wi-Fi, **GPS UTC** and number of loaded county boundaries.
+- Local browser history at `http://PI_IP:8081/`, last 24 hours, downloadable CSV; logs persist across reboots.
+- Optional second HDMI framebuffer mirror.
+- LAN NTP time service using chrony, with GPS time obtained from gpsd.
 
-The LCD driver must already expose a 480x320 RGB565 framebuffer compatible with
-`displaygeo.py`. This test runs directly on Raspberry Pi OS without Docker, GPS,
-or boundary files. It shows **sample** county and grid information with the Pi's
-current UTC time, IP address, and CPU temperature for five seconds, then color
-bars and a grayscale ramp for five seconds. It repeats this sequence 10 times
-(about 100 seconds total), then clears the screen and exits.
+## Installation — one command
 
-Install Git and Python, then clone this repository from GitHub:
+Prepare a recent Raspberry Pi OS Lite Bookworm/Trixie installation with SSH/network, a compatible 3.5-inch SPI LCD and USB GPS receiver. The installer makes privileged changes. Read `scripts/install.sh` before running a script piped into bash:
 
-```sh
-sudo apt update
-sudo apt install -y git python3 python3-venv fonts-dejavu-core
-git clone https://github.com/n4haiham/n4haiGeoDetector.git
-cd n4haiGeoDetector
+```bash
+curl -fsSL https://raw.githubusercontent.com/n4haiham/n4haiGeoDetector/native-python-gps-ntp/scripts/install.sh | bash
 ```
 
-For an existing checkout, run `git pull --ff-only` from its directory to fetch
-the latest code. Create a virtual environment and install the dependencies:
+The script installs apt/Python dependencies, clones this repository into `/opt/n4haiGeoDetector`, creates a Python virtual environment and an unprivileged `geodetector` service user, configures gpsd/chrony and a systemd service, and configures the **piscreen ILI9486** kernel overlay by default. It preserves the settings file on reinstall. **Reboot after initial installation** to activate an overlay.
 
-```sh
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
+Add the county KML files separately — **they are not in the GitHub repository**:
+
+```bash
+sudo cp Overlay*.kml /opt/n4haiGeoDetector/boundaries/
+sudo systemctl restart n4hai-geodetector
 ```
 
-If the project's Docker boot service is running, stop it first so it does not
-overwrite the test screen:
+Use overlay filenames like `OverlayOhio....kml` to derive the state abbreviation. The original parser expects placemark names like `Fauquier=FAU 1`. Without boundaries, Maidenhead grid calculation still works but county/city shows Unknown.
 
-```sh
-sudo systemctl stop n4hai-geodetector.service
-```
+## Configuration and service
 
-Run the test with the virtual environment's Python:
+Edit `/etc/n4hai-geodetector.env`. Restart the app for display changes, and **rerun the installer** after changes to GPS_DEVICE, LCD_PROFILE or NTP_ALLOW.
 
-```sh
-sudo .venv/bin/python test_lcd.py
-```
-
-If the LCD is on `/dev/fb1`, or you want different sample values:
-
-```sh
-sudo .venv/bin/python test_lcd.py --framebuffer /dev/fb1 \
-  --county Loudoun --abbr LDN --grid FM18kv
-```
-
-The framebuffer path must match your LCD driver. The test and main app write
-RGB565 pixels in native byte order (little-endian on the Pi). If colors still
-do not match the labels, check the driver's pixel format with
-`fbset -fb /dev/fb0 -i` (install with `sudo apt install fbset`, and substitute
-your LCD device). The writer expects 16-bit RGB565: red offset 11, green offset
-5, and blue offset 0. Framebuffer color layouts are driver-specific; see the
-[Linux framebuffer API](https://docs.kernel.org/fb/api.html).
-After testing, restart the boot service if you
-previously stopped it:
-
-```sh
-sudo systemctl start n4hai-geodetector.service
-```
-
-## Install Docker on the Raspberry Pi
-
-These steps are for **64-bit Raspberry Pi OS Bookworm or Trixie** and follow
-[Docker's official Debian installation guide](https://docs.docker.com/engine/install/debian/).
-Check your OS and package architecture first:
-
-```sh
-cat /etc/os-release
-dpkg --print-architecture
-```
-
-The architecture should be `arm64`. For `armhf`, consult
-[Docker's 32-bit Raspberry Pi OS guidance](https://docs.docker.com/engine/install/raspberry-pi-os/)
-instead; the Raspbian packages stop at Docker Engine v28. Older ARMv6 models
-(Pi 1 and original Pi Zero/Zero W) are unsupported by official Docker packages.
-
-On a fresh Pi, install prerequisites and add Docker's signing key:
-
-```sh
-sudo apt update
-sudo apt install -y ca-certificates curl
-sudo install -m 0755 -d /etc/apt/keyrings
-sudo curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
-sudo chmod a+r /etc/apt/keyrings/docker.asc
-```
-
-If this Pi already has distribution packages such as `docker.io`, `podman-docker`,
-`containerd`, or `runc`, follow the official guide's conflicting-package removal
-steps before continuing.
-
-Add the repository, then install Docker Engine and its CLI plugins:
-
-```sh
-sudo tee /etc/apt/sources.list.d/docker.sources > /dev/null <<EOF
-Types: deb
-URIs: https://download.docker.com/linux/debian
-Suites: $(. /etc/os-release && echo "$VERSION_CODENAME")
-Components: stable
-Architectures: $(dpkg --print-architecture)
-Signed-By: /etc/apt/keyrings/docker.asc
-EOF
-
-sudo apt update
-sudo apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
-sudo systemctl enable --now docker.service
-sudo docker run --rm hello-world
-```
-
-The last command should print a successful installation message. Use `sudo` for
-Docker commands on the Pi; the project's boot service runs as root and does not
-require adding your user to the `docker` group. Continue with the project setup
-below after this check passes.
-
-## Docker and Raspberry Pi boot startup
-
-Use Raspberry Pi OS with systemd and Docker Engine installed. A 64-bit OS is
-recommended. Build on the Pi to select its native architecture. The LCD driver
-must already expose a 480x320 RGB565 framebuffer compatible with `displaygeo.py`;
-the container does not install or configure LCD drivers.
-
-Install the image, launcher, and boot service from this checkout:
-
-```sh
-sudo bash scripts/install-boot-service.sh
-sudo nano /etc/n4hai-geodetector.env
-```
-
-### Settings summary
-
-All container settings are in `/etc/n4hai-geodetector.env`. Edit the existing
-assignments, quote paths containing spaces, and restart the service after saving.
-The installer preserves this file on subsequent runs.
-
-| Setting | Default | Purpose |
+| Variable | Default | Meaning |
 | --- | --- | --- |
-| `IMAGE` | `n4hai-geodetector:local` | Docker image to launch. |
-| `GPS_DEVICE` | `/dev/ttyUSB0` | Host GPS serial device; a `/dev/serial/by-id/...` path avoids USB numbering changes. |
-| `GPS_RATE` | `4800` | GPS baud rate; must match your receiver. |
-| `FB_DEVICE` | `/dev/fb0` | Host LCD framebuffer, often `/dev/fb0` or `/dev/fb1`. |
-| `FLIP_SCREEN` | `false` | Set `true` to rotate the entire LCD image 180 degrees. |
-| `HDMI_MIRROR` | `false` | Set `true` to show the live LCD content on a TV as well. |
-| `HDMI_DEVICE` | `/dev/fb1` | Separate host HDMI framebuffer; must differ from `FB_DEVICE`. |
-| `HISTORY_PORT` | `8081` | County history HTTP port; `0` disables the server. |
-| `BOUNDARY_FILE` | empty | Uses all KML files bundled from `./boundaries`; optionally set an absolute host path to a KML file or directory. |
+| `GPS_DEVICE` | `auto` | First USB GPS serial interface; prefer `/dev/serial/by-id/...` if there are several |
+| `LCD_PROFILE` | `piscreen` | Enable Raspberry Pi `piscreen,drm` overlay; use `none` for manually installed drivers |
+| `FB_DEVICE` | `auto` | Find a 480×320 RGB565 framebuffer; otherwise set `/dev/fb0` or `/dev/fb1` |
+| `FLIP_SCREEN` | `false` | Rotate entire LCD image 180° |
+| `HDMI_MIRROR` | `false` | Mirror image to a second framebuffer |
+| `HDMI_DEVICE` | `/dev/fb1` | HDMI framebuffer if mirroring is enabled |
+| `HISTORY_PORT` | `8081` | Browser history; 0 disables |
+| `BOUNDARY_FILE` | `/opt/n4haiGeoDetector/boundaries` | Single KML or directory of KML files |
+| `NTP_ALLOW` | `192.168.0.0/16` | Subnet allowed to query the Pi's NTP service; **tighten to your actual LAN** |
 
-For a USB GPS running at 4800 baud and an LCD on `/dev/fb0`, edit the existing
-lines in `/etc/n4hai-geodetector.env` to read:
-
-```sh
-IMAGE=n4hai-geodetector:local
-GPS_DEVICE=/dev/ttyUSB0
-GPS_RATE=4800
-FB_DEVICE=/dev/fb0
-FLIP_SCREEN=false
-HDMI_MIRROR=false
-HDMI_DEVICE=/dev/fb1
-HISTORY_PORT=8081
-BOUNDARY_FILE=
+```bash
+sudo systemctl status n4hai-geodetector
+sudo journalctl -u n4hai-geodetector -f
+sudo systemctl restart n4hai-geodetector
 ```
 
-For a GPS exposed as `/dev/ttyACM0` running at 9600 baud and an upside-down LCD
-on `/dev/fb1`:
+The display and web history share the same Python process; the browser page refreshes every 15 seconds. Logs are stored in `/var/lib/n4hai-geodetector/county_entries.csv`.
 
-```sh
-IMAGE=n4hai-geodetector:local
-GPS_DEVICE=/dev/ttyACM0
-GPS_RATE=9600
-FB_DEVICE=/dev/fb1
-FLIP_SCREEN=true
-HDMI_MIRROR=false
-HDMI_DEVICE=/dev/fb0
-HISTORY_PORT=8081
-BOUNDARY_FILE=
-```
+## Differences between 3.5-inch screens
 
-Use the baud rate specified by your GPS receiver. To find available serial
-devices and framebuffers on the Pi:
+**3.5-inch is not a driver specification.** Common Pi 3.5-inch SPI LCDs include ILI9486 variants, other SPI controllers, and DSI/HDMI panels. The installer **attempts** the `dtoverlay=piscreen,drm,rotate=0` overlay after enabling SPI (`dtparam=spi=on`). This does **not** guarantee a working screen on every Pi OS kernel or Waveshare/clone revision.
 
-```sh
-ls -l /dev/serial/by-id/
-ls -l /dev/ttyUSB* /dev/ttyACM* /dev/fb*
-```
+The existing LCD writer supports **480×320, 16-bit RGB565 with tightly packed rows**, not a 32-bit XRGB8888 DRM framebuffer. If the kernel exposes a 32-bit fb, do not point the app at it. Choose a supported 16-bit framebuffer driver or extend the framebuffer writer. `FB_DEVICE=auto` only chooses a framebuffer matching the expected resolution and bit depth; if there is also HDMI at that format, set FB_DEVICE explicitly.
 
-Missing paths may produce "No such file or directory" messages. If a stable
-serial path is listed, you can use its full name as `GPS_DEVICE`, for example:
-
-```sh
-IMAGE=n4hai-geodetector:local
-GPS_DEVICE=/dev/serial/by-id/usb-YOUR_GPS_RECEIVER_ID
-GPS_RATE=4800
-FB_DEVICE=/dev/fb1
-FLIP_SCREEN=false
-HDMI_MIRROR=false
-HDMI_DEVICE=/dev/fb0
-HISTORY_PORT=8081
-BOUNDARY_FILE=
-```
-
-Replace `usb-YOUR_GPS_RECEIVER_ID` with the actual name listed on your Pi.
-Save the file and restart the service using the commands below to apply changes.
-
-For an upside-down LCD, see [Flip the LCD screen](#flip-the-lcd-screen).
-
-By default, all KML files in this checkout's `./boundaries` directory are included
-in the image and loaded together. Keep that directory on the Pi before building;
-it is excluded from Git. Rebuild the image after updating its KML files.
-
-### Start and manage the service
-
-Start it now, then check the service:
-
-```sh
-sudo systemctl restart n4hai-geodetector.service
-sudo systemctl status n4hai-geodetector.service
-sudo journalctl -u n4hai-geodetector.service -f
-```
-
-The installer enables startup at every boot. The service retries every 10 seconds
-if devices are unavailable or the container exits. A stopped GPS thread causes
-the LCD app to exit so the service can reconnect. SIGTERM saves settings during
-normal shutdown. Settings and GPS logs persist in the Docker volume
-`n4hai-geodetector-data`, under `/data/arGeoDetector` inside the container.
-The LCD shows `Entered at HH:MM` in GMT for the current county, with
-`Here for HH:MM` immediately below it showing elapsed hours and minutes.
-The elapsed timer resets on a new county entry and does not reset on GPS
-dropouts or repeated updates. Before the first county fix it shows `--:--`.
-County changes
-highlight the county abbreviation as black text in a large white box for
-60 seconds, then restore white text on black. Repeated GPS updates in the same
-county do not extend the highlight.
-Grid square changes highlight the grid as black text on white for one second.
-Repeated updates do not extend that highlight, and grid-only changes do not
-add CSV rows; the CSV records county entries and app startups.
-County changes and each live app startup are appended to `county_entries.csv` in that same
-directory (locally, `~/.config/arGeoDetector/county_entries.csv`). Columns are
-`datetime_gmt,event,grid_square,county,county_abbr,state_abbr`. Startup records
-show Unknown and an unavailable grid until the GPS supplies a location; the
-first known county gets its own entry. GPS dropouts do not create county entries
-or reset the entry time. State abbreviations come from the supplied
-`Overlay<State>...kml` filenames; custom filenames leave the state blank.
-Entry timestamps use the Pi's UTC clock, so keep its system clock synchronized.
-The launcher uses host networking so the LCD shows the Pi's IP address, and
-passes only the configured GPS and framebuffer devices. The app runs as root
-inside the container to access those devices.
-
-The bottom LCD line cycles every five seconds through IP address, CPU
-temperature, GPS fix/satellite count, seconds since the last GPS GGA update,
-undervoltage status, Pi uptime, free disk space, Wi-Fi signal strength, and
-current GMT date/time, and `Known Counties: <count>`. The count is the total
-number of boundary entities loaded across the KML files (including independent
-cities and any duplicate entities present in the files).
-GPS data older than 15 seconds is marked stale. A no-fix GGA record updates
-the GPS status but does not update the location. Missing sensors or unavailable
-Wi-Fi readings show `n/a`. Undervoltage reports the current kernel sensor alarm,
-not a history of past power events. The container reads host sysfs and uptime
-through read-only mounts; disk space is for the filesystem holding `/data`.
-For direct Python runs, install `iw` with `sudo apt install iw` for Wi-Fi signal
-queries. After upgrading, rerun the boot installer to update both the image and
-launcher, then restart the service.
-
-After changing code, rebuild and restart:
-
-```sh
-sudo docker build -t n4hai-geodetector:local .
-sudo systemctl restart n4hai-geodetector.service
-```
-
-To stop it and disable boot startup:
-
-```sh
-sudo systemctl disable --now n4hai-geodetector.service
-```
-
-For a manual LCD run, stop the service first, then run
-`sudo bash scripts/run-container.sh /etc/n4hai-geodetector.env`.
-The installer preserves an existing configuration file on subsequent runs.
-
-You can also build and preview the container without Pi hardware:
-
-```sh
-docker build -t n4hai-geodetector:local .
-docker run --rm --init -p 8080:8080 n4hai-geodetector:local \
-  python displaygeo_web.py --host 0.0.0.0
-```
-
-Open `http://localhost:8080/` to see the mock LCD image.
-
-## Demo on an HDMI TV
-
-HDMI mirroring is off by default. Connect the TV before starting the app and
-identify its framebuffer on the Pi:
-
-```sh
+```bash
 ls /dev/fb*
 cat /sys/class/graphics/fb*/name
-sudo apt install fbset
 fbset -fb /dev/fb0 -i
-fbset -fb /dev/fb1 -i
+dmesg | grep -Ei 'spi|ili9486|piscreen'
 ```
 
-Device numbering depends on your drivers. If the LCD uses `/dev/fb1` and HDMI
-uses `/dev/fb0`, update `/etc/n4hai-geodetector.env` as follows:
+Some Waveshare B/C or other revisions use different overlays, pinouts and display formats. Set `LCD_PROFILE=none` before installing their manufacturer-recommended driver, inspect the framebuffer resolution/depth, and select the correct `FB_DEVICE`. Driver overlays may also require a reboot. If the image is upside-down, change `FLIP_SCREEN=true`; if it is blank white, suspect a missing/incompatible overlay or wrong framebuffer. Do not install an arbitrary old LCD-show kernel script without checking its OS compatibility. Touch input is not used.
 
-```sh
-IMAGE=n4hai-geodetector:local
-GPS_DEVICE=/dev/ttyUSB0
-GPS_RATE=4800
-FB_DEVICE=/dev/fb1
-FLIP_SCREEN=false
-HDMI_MIRROR=true
-HDMI_DEVICE=/dev/fb0
-HISTORY_PORT=8081
-BOUNDARY_FILE=
+## GPS clock and NTP time server
+
+The application **does not open the serial device**. `gpsd` reads the USB GPS and exposes JSON TPV/SKY reports on TCP 2947, accessed from localhost. Only a TPV report with valid date/time and 2D/3D fix is used for the LCD's GPS UTC clock. Between updates, monotonic elapsed time is added to the most recent UTC sample; after 15 seconds without a valid update the time display reports waiting/stale. County entry timestamps also use GPS UTC, not the uncorrected system clock.
+
+The installer configures chrony to read `refclock SHM 0` from gpsd and serve NTP on **UDP 123** to `NTP_ALLOW`. Other devices on the **same reachable LAN** can set their NTP server to the Pi's IP. Network access, UDP 123 firewall rules and source synchronization must all work; GPS lock alone does not establish that chrony is serving correct time. Existing Internet NTP pools in chrony may still act as fallback. The hardware described here is a USB NMEA GPS: **it does not guarantee PPS precision**. If you later wire a PPS-capable receiver, configure a separate PPS refclock in chrony.
+
+```bash
+gpspipe -w -n 10
+cgps -s
+sudo systemctl status gpsd chrony
+chronyc sources -v
+chronyc tracking
+chronyc clients
+ss -lun | grep ':123'
 ```
 
-Reinstall after pulling this feature to update the image and launcher, then start:
+A `#?` SHM source indicates chrony has not selected valid GPS time. Verify gpsd device, satellite lock, chrony confdir inclusion, gpsd SHM support and `/etc/default/gpsd`. Configure a client with `server PI_IP iburst` in chrony, or use another NTP client. Keep port 123 inaccessible from the public Internet.
 
-```sh
-sudo bash scripts/install-boot-service.sh
-sudo systemctl restart n4hai-geodetector.service
-```
+## Browser and county CSV
 
-The TV shows the same live location, highlights, timers, and rotating stats,
-scaled to fit with black margins preserving the LCD's aspect ratio. The TV
-stays upright even if `FLIP_SCREEN=true` compensates for an upside-down LCD.
-Set `HDMI_MIRROR=false` and restart the service to turn mirroring off.
+Open `http://PI_IP:8081/`. County changes in the past 24 hours appear newest first. Download CSV to export that same period chronologically. Startup events are not shown on the table; data persists across service restarts. The web server is intended for trusted LANs only and has no authentication.
 
-HDMI must expose a separate, active Linux framebuffer with packed truecolor
-16-, 24-, or 32-bit pixels. The mirror reads resolution, color layout, and row
-stride using the [Linux framebuffer API](https://docs.kernel.org/fb/api.html).
-It does not create an HDMI framebuffer or configure the TV's video mode.
-If no separate HDMI `/dev/fb*` exists, your display-driver setup must provide
-one first. Use a console session for the demo: a desktop compositor or console
-output writing to the same framebuffer can overwrite the image. Unsupported
-HDMI configurations are reported in the service log.
+## Troubleshooting
 
-For a direct Python run, the equivalent option is
-`--hdmi-device /dev/fb0` (select your TV's framebuffer).
+- No time or fix: `gpspipe -w -n 10`, `ls -l /dev/serial/by-id/`, sky view, and `systemctl status gpsd`.
+- No NTP synchronization: `chronyc sources -v`; ensure `SHM 0` is being populated and GPS time is valid.
+- No county: install original state KML overlays, check their placemark naming, and restart.
+- Blank / wrong-color LCD: check model, overlay, `fbset` bpp and `FB_DEVICE`.
+- Old container version still running: stop the previous Docker launcher before starting the new systemd service if it targets the same framebuffer.
+- No time shown immediately after boot: GPS must acquire a valid fix and date/time.
 
-## Flip the LCD screen
-
-Set `FLIP_SCREEN=true` in `/etc/n4hai-geodetector.env` for an upside-down LCD,
-or `false` for normal orientation, then restart the service. See the complete
-configuration examples in [Settings summary](#settings-summary).
-Rotation includes the abbreviation,
-county name, grid, entry time, and system information; it does not affect the
-browser history page.
-
-If your installed image and launcher predate this feature, update them first:
-
-```sh
-cd ~/repos/n4haiGeoDetector
-git pull --ff-only
-sudo bash scripts/install-boot-service.sh
-sudo systemctl restart n4hai-geodetector.service
-```
-
-The installer preserves your existing environment file. Once the feature is
-installed, changing `FLIP_SCREEN` only requires a service restart.
-
-If changing the setting has no effect, check that the name is uppercase
-`FLIP_SCREEN`, that you edited `/etc/n4hai-geodetector.env`, and that you updated
-the installed launcher with the installer above. `git pull` alone does not
-update `/usr/local/bin/n4hai-geodetector-run` or the Docker image. Confirm the
-applied configuration and orientation in the service log:
-
-```sh
-sudo journalctl -u n4hai-geodetector.service -n 50 --no-pager
-```
-
-With `FLIP_SCREEN=true`, expect `FLIP_SCREEN=true` in the launcher message and
-`LCD orientation: rotated 180 degrees` from the app. The standalone LCD test
-does not read the service environment file; test its rotation explicitly:
-
-```sh
-sudo systemctl stop n4hai-geodetector.service
-sudo .venv/bin/python test_lcd.py --framebuffer /dev/fb0 --flip-screen
-sudo systemctl start n4hai-geodetector.service
-```
-
-Use your LCD's framebuffer path. Omit `--flip-screen` to compare normal orientation.
-
-For a direct Python run, stop the container service first if it is running,
-then pass `--flip-screen`:
-
-```sh
-sudo systemctl stop n4hai-geodetector.service
-sudo .venv/bin/python displaygeo.py --port /dev/ttyUSB0 --rate 4800 --flip-screen
-```
-
-Adjust the GPS device and baud rate for your receiver. Omit `--flip-screen` for
-normal orientation; direct Python runs do not read the service's environment
-file. After exiting with Ctrl+C, restart the service if you previously stopped it.
-
-## County history in a web browser
-
-Sample county log page using demonstration data:
-
-![County changes table showing sample entries newest first and a Download CSV button](docs/images/county-history-sample.png)
-
-The LCD app also serves a county history table at `http://<pi-ip-address>:8081/`.
-For example, open `http://n4haimap3:8081/` from a browser on the same network,
-or use the Pi's IP shown on the LCD. The table shows all county entries recorded
-in the last 24 hours, newest first, with GMT date/time, grid square, county name,
-county abbreviation, and state abbreviation. It refreshes every 15 seconds.
-Click **Download CSV** to export the last 24 hours in chronological order
-(oldest first), with
-headers `datetime_gmt,grid_square,county,county_abbr,state_abbr`. The file is
-named `county_changes_24h.csv`; an empty history still downloads the headers.
-Startup records remain in the CSV but are excluded from the county-change table.
-History survives container restarts because it reads the persistent CSV log.
-
-To install this feature on an existing Pi setup:
-
-```sh
-cd ~/repos/n4haiGeoDetector
-git pull --ff-only
-sudo bash scripts/install-boot-service.sh
-sudo systemctl restart n4hai-geodetector.service
-```
-
-The browser server starts automatically with the LCD app. Configure its port
-with `HISTORY_PORT` in [Settings summary](#settings-summary), then restart the
-service. Browse to the configured port. The launcher uses
-host networking, so no Docker port mapping is needed. Anyone able to reach this
-port can read the location history; use it on your trusted local network.
-
-For a direct Python LCD run, use `--history-port 8081` (the default), or
-`--history-host 127.0.0.1` to restrict browser access to the Pi itself.
-To view an existing CSV without starting the LCD/GPS app:
-
-```sh
-.venv/bin/python county_history_web.py \
-  --log ~/.config/arGeoDetector/county_entries.csv --port 8081
-```
-
-Use an unused port if the LCD app's history server is already running.
-
-## Browser LCD preview
-
-Local GPS/replay runs also default to the `boundaries` directory beside the
-Python scripts, unless saved settings or `--boundary` select another path.
-`--boundary` accepts either one KML file or a directory of KML files.
-
-`displaygeo_web.py` serves the same 480x320 PIL image produced by
-`generateLCDImage()` as a browser-refreshing PNG.
-
-Install runtime dependencies if needed:
-
-```sh
-python3 -m pip install -r requirements.txt
-```
-
-Run locally with mock location data:
-
-```sh
-python3 displaygeo_web.py
-```
-
-Then open:
-
-```text
-http://localhost:8080/
-```
-
-Mock values can be changed from the command line:
-
-```sh
-python3 displaygeo_web.py --county Loudoun --abbr LDN --grid FM18kv
-```
-
-Or while it is running:
-
-```text
-http://localhost:8080/set?county=Loudoun&abbr=LDN&grid=FM18kv
-```
-
-On a Raspberry Pi, bind to all interfaces so another machine can view it:
-
-```sh
-python3 displaygeo_web.py --host 0.0.0.0
-```
-
-To preview live GPS/replay data instead of mock data, add `--live` and use the
-same GPS/replay options as `displaygeo.py`, for example:
-
-```sh
-python3 displaygeo_web.py --live --port /dev/ttyUSB0 --rate 4800 --boundary counties.kml --host 0.0.0.0
-python3 displaygeo_web.py --live --nmea sample.nmea --boundary counties.kml
-```
+License and original attribution are retained in `LICENSE` and source files.
