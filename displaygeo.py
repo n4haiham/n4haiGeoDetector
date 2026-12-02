@@ -234,6 +234,107 @@ def fit_text(draw, text, font_path, start_size, max_width):
     return load_font(font_path, size)
 
 
+class TouchUI:
+    def __init__(self, flip=False):
+        self.flip = flip
+        self.active = False
+        self.county_full = False
+        self.metric = False
+        self.local = False
+        self.distance = 0
+        self.page = 0
+        self.dim = False
+        self.pending = None
+        threading.Thread(target=self.listen, daemon=True).start()
+
+    def tap(self, x, y):
+        if self.page == 2:
+            if y < 64: self.page = 0
+            elif y < 128: self.county_full = not self.county_full
+            elif y < 192: self.metric = not self.metric
+            elif y < 256: self.local = not self.local
+            else: self.distance = (self.distance + 1) % 3
+        elif self.page == 1:
+            self.page = 0
+        elif y < 38 and x > 320: self.metric = not self.metric
+        elif y < 145: self.county_full = not self.county_full
+        elif y < 195: self.page = 1
+        elif y < 230: self.distance = (self.distance + 1) % 3
+        elif y < 275: self.local = not self.local
+        else: status_cycle.advance()
+
+    def listen(self):
+        try:
+            import evdev
+            from evdev import ecodes as e
+        except ImportError:
+            return
+        import select
+        while True:
+            device = None
+            try:
+                for path in evdev.list_devices():
+                    candidate = evdev.InputDevice(path)
+                    caps = candidate.capabilities()
+                    if e.BTN_TOUCH in caps.get(e.EV_KEY, []) and e.ABS_X in caps.get(e.EV_ABS, []) and e.ABS_Y in caps.get(e.EV_ABS, []):
+                        device = candidate
+                        break
+                    candidate.close()
+                if device is None:
+                    time.sleep(5)
+                    continue
+                ax, ay = device.absinfo(e.ABS_X), device.absinfo(e.ABS_Y)
+                x, y = ax.value, ay.value
+                start = None
+                down = False
+                self.active = True
+                def point():
+                    px = (x-ax.min)*480/max(1,ax.max-ax.min)
+                    py = (y-ay.min)*320/max(1,ay.max-ay.min)
+                    if os.environ.get("TOUCH_SWAP_XY","false").lower()=="true":
+                        px,py = py*480/320,px*320/480
+                    if self.flip ^ (os.environ.get("TOUCH_INVERT_X","false").lower()=="true"): px=480-px
+                    if self.flip ^ (os.environ.get("TOUCH_INVERT_Y","false").lower()=="true"): py=320-py
+                    return px,py
+                while True:
+                    now = time.monotonic()
+                    if self.pending and now-self.pending[0] > .35:
+                        _,px,py = self.pending
+                        self.pending = None
+                        self.tap(px,py)
+                    if not select.select([device.fd],[],[],.1)[0]: continue
+                    for event in device.read():
+                        if event.type == e.EV_ABS:
+                            if event.code == e.ABS_X: x=event.value
+                            elif event.code == e.ABS_Y: y=event.value
+                        elif event.type == e.EV_KEY and event.code == e.BTN_TOUCH:
+                            down = bool(event.value)
+                        elif event.type == e.EV_SYN and event.code == e.SYN_REPORT:
+                            now = time.monotonic()
+                            px,py = point()
+                            if down and start is None: start=(now,px,py)
+                            elif not down and start is not None:
+                                t,sx,sy=start
+                                start=None
+                                if abs(px-sx)>90 and abs(py-sy)<100:
+                                    self.pending=None
+                                    self.page=(self.page+(1 if px<sx else -1))%3
+                                elif now-t>=.8:
+                                    self.pending=None
+                                    self.page=2
+                                elif self.pending and now-self.pending[0]<=.35:
+                                    self.pending=None
+                                    self.dim=not self.dim
+                                else: self.pending=(now,px,py)
+            except (OSError, ValueError):
+                pass
+            finally:
+                self.active=False
+                self.pending=None
+                if device: device.close()
+            time.sleep(3)
+
+
 def generateLCDImage(geo_display):
     # Create black background
     img = Image.new("RGB", (WIDTH, HEIGHT), "black")
@@ -249,36 +350,49 @@ def generateLCDImage(geo_display):
 
 
 
+    ui = getattr(geo_display, "touch_ui", None)
+    if ui and ui.active and ui.page:
+        if ui.page == 2:
+            lines = ["Settings — tap to return", "County: " + ("Name/state" if ui.county_full else "Abbreviation"),
+                     "Units: " + ("km/h" if ui.metric else "mph"), "Clock: " + ("Local" if ui.local else "UTC"),
+                     "Entry: " + ("Time","Miles","Kilometers")[ui.distance]]
+        else:
+            lines = ["County details — tap to return", county, county_abbr + " / " + grid,
+                     geo_display.get_gps_status(), "Entered: " + geo_display.get_entered_at() + " Z"]
+        for n,line in enumerate(lines):
+            font = fit_text(draw,line,FONT_REGULAR,27,WIDTH-20)
+            draw.text((10,n*64+15),line,font=font,fill="white")
+        return img.point(lambda v: v//3) if ui.dim else img
     speed = geo_display.get_speed() if hasattr(geo_display, "get_speed") else None
     speed_text = ""
     if speed is not None and speed >= 0.8:
-        metric = int(time.monotonic() // 5) % 2 == 0
+        metric = ui.metric if ui else False
         speed_text = f"{round(speed * 3.6)} km/h" if metric else f"{round(speed * 2.236936)} mph"
     speed_font = load_font(FONT_BOLD, 18)
     speed_width = draw.textlength(speed_text, font=speed_font) if speed_text else 0
-    abbreviation_font = fit_text(draw, county_abbr, FONT_BOLD, 72,
+    county_label = county if ui and ui.county_full else county_abbr
+    abbreviation_font = fit_text(draw, county_label, FONT_BOLD, 72,
                                  int(WIDTH - 40 - 2 * speed_width))
     county_font = fit_text(draw, county, FONT_REGULAR, 48, WIDTH - 40)
     highlight = (geo_display.highlight_county()
                  if hasattr(geo_display, "highlight_county") else False)
     if highlight:
-        draw.rectangle((10, 8, WIDTH - 11, 88), fill="white")
+        draw.rectangle((10, 8, WIDTH - 11, 135), fill="white")
     grid_highlight = (geo_display.highlight_grid()
                       if hasattr(geo_display, "highlight_grid") else False)
 
     # Center each line using its visible bounds, including font bearings.
     for text, font, top in (
-        (county_abbr, abbreviation_font, 20),
-        (county, county_font, 100),
-        (grid, font_med, 165),
+        (county_label, abbreviation_font, 45),
+        (grid, font_med, 150),
     ):
         left, upper, right, _bottom = draw.textbbox((0, 0), text, font=font)
         x = (WIDTH - (right - left)) // 2 - left
-        if grid_highlight and top == 165:
+        if grid_highlight and top == 150:
             draw.rectangle((x + left - 12, top - 5,
                             x + right + 12, top + _bottom - upper + 5), fill="white")
-        fill = "black" if ((highlight and top == 20)
-                           or (grid_highlight and top == 165)) else "white"
+        fill = "black" if ((highlight and top == 45)
+                           or (grid_highlight and top == 150)) else "white"
         draw.text((x, top - upper), text, fill=fill, font=font)
     if speed_text:
         left, upper, right, bottom = draw.textbbox((0, 0), speed_text, font=speed_font)
@@ -289,7 +403,7 @@ def generateLCDImage(geo_display):
     entered_text = f"Entered: {entered_at} Z ({here_for} total)"
     miles = geo_display.get_travel_miles() if hasattr(geo_display, "get_travel_miles") else None
     if miles is not None:
-        phase = int(time.monotonic() // 5) % 4
+        phase = (0,1,3)[ui.distance] if ui else 0
         if phase == 1:
             entered_text = f"Miles traveled in county: {miles:.1f}"
         elif phase == 3:
@@ -300,11 +414,11 @@ def generateLCDImage(geo_display):
     else:
         current = datetime.datetime.now(datetime.timezone.utc)
     if current is None:
-        clock_text = "--:--:-- Z / --:--:-- (GPS stale)"
+        clock_text = "--:--:-- (GPS stale)"
     else:
         utc = current.astimezone(datetime.timezone.utc)
         local = utc.astimezone()
-        clock_text = f"{utc:%H:%M:%S} Z / {local:%H:%M:%S %Z}"
+        clock_text = f"{local:%H:%M:%S %Z}" if ui and ui.local else f"{utc:%H:%M:%S} Z"
     for text, top in ((entered_text, 200), (clock_text, 235)):
         font = fit_text(draw, text, FONT_REGULAR, 24, WIDTH - 20)
         left, upper, right, bottom = draw.textbbox((0, 0), text, font=font)
@@ -315,7 +429,7 @@ def generateLCDImage(geo_display):
     left, upper, right, _ = draw.textbbox((0, 0), status_text, font=status_font)
     draw.text(((WIDTH - (right - left)) // 2 - left, 280 - upper),
               status_text, fill="red" if status_is_bad(status_text) else "white", font=status_font)
-    return img
+    return img.point(lambda v: v//3) if ui and ui.dim else img
 
 def main():
     parser = OptionParser()
