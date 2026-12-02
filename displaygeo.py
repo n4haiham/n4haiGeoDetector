@@ -242,6 +242,10 @@ def generateLCDImage(geo_display):
     # Get County and grid
     county, county_abbr, grid = geo_display.get_county_grid()
     county_abbr = county_abbr or "UNK"
+    with geo_display.lock:
+        state_abbr = getattr(geo_display, "state", getattr(geo_display, "state_abbr", ""))
+    if state_abbr:
+        county = f"{county}, {state_abbr}"
 
 
 
