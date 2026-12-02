@@ -245,7 +245,15 @@ def generateLCDImage(geo_display):
 
 
 
-    abbreviation_font = fit_text(draw, county_abbr, FONT_BOLD, 72, WIDTH - 40)
+    speed = geo_display.get_speed() if hasattr(geo_display, "get_speed") else None
+    speed_text = ""
+    if speed is not None and speed >= 0.8:
+        metric = int(time.monotonic() // 5) % 2 == 0
+        speed_text = f"{round(speed * 3.6)} km/h" if metric else f"{round(speed * 2.236936)} mph"
+    speed_font = load_font(FONT_BOLD, 18)
+    speed_width = draw.textlength(speed_text, font=speed_font) if speed_text else 0
+    abbreviation_font = fit_text(draw, county_abbr, FONT_BOLD, 72,
+                                 int(WIDTH - 40 - 2 * speed_width))
     county_font = fit_text(draw, county, FONT_REGULAR, 48, WIDTH - 40)
     highlight = (geo_display.highlight_county()
                  if hasattr(geo_display, "highlight_county") else False)
@@ -268,6 +276,10 @@ def generateLCDImage(geo_display):
         fill = "black" if ((highlight and top == 20)
                            or (grid_highlight and top == 165)) else "white"
         draw.text((x, top - upper), text, fill=fill, font=font)
+    if speed_text:
+        left, upper, right, bottom = draw.textbbox((0, 0), speed_text, font=speed_font)
+        draw.text((WIDTH - 14 - right, 12 - upper), speed_text,
+                  fill="black" if highlight else "white", font=speed_font)
     entered_at = geo_display.get_entered_at() if hasattr(geo_display, "get_entered_at") else "--:--"
     here_for = geo_display.get_here_for() if hasattr(geo_display, "get_here_for") else "--:--"
     entered_text = f"Entered: {entered_at} Z ({here_for} total)"
