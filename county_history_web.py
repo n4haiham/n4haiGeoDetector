@@ -1,13 +1,18 @@
-"""Read-only browser view of the last 24 hours of county entries."""
+"""Browser view and backup/clear management of the last 24 hours of county entries."""
 
 import argparse
 import csv
 import datetime
 import html
+import os
+import secrets
+import shutil
+import tempfile
+from pathlib import Path
 from io import StringIO
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 
 CSV_FIELDS = ("datetime_gmt", "grid_square", "county", "county_abbr", "state_abbr")
 
@@ -43,7 +48,7 @@ def recent_entries(log_path, now=None):
     return [row for _timestamp, row in entries]
 
 
-def render_page(entries):
+def render_page(entries, token=""):
     fields = CSV_FIELDS
     rows = "".join("<tr>" + "".join(
         f"<td>{html.escape(row.get(field) or '')}</td>" for field in fields
@@ -63,19 +68,78 @@ th {{background:#292d31}} tbody tr:nth-child(even) {{background:#202427}}
 p {{color:#bfc6ce}}
 .download {{display:inline-block;padding:10px 16px;margin-bottom:18px;
 background:#eee;color:#151719;border-radius:6px;text-decoration:none;font-weight:600}}
+.clear-form {{display:inline-block;margin-left:12px}}
+.clear {{background:#b91c1c;color:white;border:0;border-radius:6px;padding:10px 16px;font:inherit;font-weight:600;cursor:pointer}}
 </style></head><body><h1>County changes</h1>
 <p>Last 24 hours · newest first · times in GMT · refreshes every 15 seconds</p>
 <a class="download" href="/counties.csv" download>Download CSV</a>
+<form class="clear-form" method="post" action="/clear" onsubmit="return confirm('Are you sure you want to clear all county entries? A backup will be saved first.');">
+<input type="hidden" name="token" value="{html.escape(token, quote=True)}">
+<button class="clear" type="submit">Clear History</button></form>
 <div class="table"><table><thead><tr><th scope="col">Date/time (GMT)</th>
 <th scope="col">Grid square</th><th scope="col">County</th>
 <th scope="col">County abbreviation</th><th scope="col">State</th></tr></thead>
 <tbody>{rows}</tbody></table></div></body></html>"""
 
 
+def backup_and_clear(log_path):
+    path = Path(log_path)
+    if not path.exists():
+        return None
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
+    backup = path.with_name(f"{path.stem}.{stamp}.bak.csv")
+    # Complete and flush the backup before replacing the active log.
+    with path.open("rb") as source, backup.open("xb") as dest:
+        shutil.copyfileobj(source, dest)
+        dest.flush()
+        os.fsync(dest.fileno())
+    fd, temp = tempfile.mkstemp(prefix=".county-history-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", newline="", encoding="utf-8") as output:
+            csv.writer(output).writerow(("datetime_gmt", "event", "grid_square",
+                                         "county", "county_abbr", "state_abbr"))
+            output.flush()
+            os.fsync(output.fileno())
+        os.chmod(temp, path.stat().st_mode & 0o777)
+        os.replace(temp, path)
+    finally:
+        if os.path.exists(temp):
+            os.unlink(temp)
+    return backup
+
+
 def make_server(log_path, host, port, lock=None):
     lock = lock or threading.Lock()
 
+    token = secrets.token_urlsafe(32)
+
     class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            if urlsplit(self.path).path != "/clear":
+                self.send_error(404)
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 4096:
+                    raise ValueError()
+                fields = parse_qs(self.rfile.read(length).decode("utf-8"))
+                if not secrets.compare_digest(fields.get("token", [""])[0], token):
+                    self.send_error(403)
+                    return
+            except (ValueError, UnicodeError):
+                self.send_error(400)
+                return
+            try:
+                with lock:
+                    backup_and_clear(log_path)
+            except OSError:
+                self.send_error(500, "Unable to back up or clear county history")
+                return
+            self.send_response(303)
+            self.send_header("Location", "/")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+
         def do_GET(self):
             path = urlsplit(self.path).path
             if path not in ("/", "/counties", "/counties.csv"):
@@ -88,7 +152,7 @@ def make_server(log_path, host, port, lock=None):
                 self.send_error(500, "Unable to read county history")
                 return
             download = path == "/counties.csv"
-            body = (render_csv(entries) if download else render_page(entries)).encode("utf-8")
+            body = (render_csv(entries) if download else render_page(entries, token)).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/csv; charset=utf-8" if download
                              else "text/html; charset=utf-8")
