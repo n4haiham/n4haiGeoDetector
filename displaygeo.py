@@ -327,13 +327,21 @@ class TouchUI:
                                 if last_point is not None: px,py=last_point
                                 t,sx,sy=start
                                 start=None
+                                if now < self.instructions_until:
+                                    self.pending = None
+                                    if now-t >= .8:
+                                        self.instructions_until = 0
+                                        self.page = 0
+                                        self.redraw.set()
+                                    continue
                                 if abs(px-sx)>90 and abs(py-sy)<100:
                                     self.pending=None
                                     self.page=(self.page+(1 if px<sx else -1))%3
                                     self.redraw.set()
                                 elif now-t>=.8:
                                     self.pending=None
-                                    self.page=2
+                                    self.page=0
+                                    self.instructions_until=now+30
                                     self.redraw.set()
                                 elif self.pending and now-self.pending[0]<=.35 and abs(px-self.pending[1])<50 and abs(py-self.pending[2])<50:
                                     _,_,_,previous = self.pending
@@ -384,7 +392,7 @@ def generateLCDImage(geo_display):
 
     ui = getattr(geo_display, "touch_ui", None)
     if ui and ui.active and time.monotonic() < ui.instructions_until:
-        lines = [("Touchscreen controls", 32), ("Tap county: name / abbreviation", 23), ("Tap speed: mph / km/h", 23), ("Tap clock: UTC / local", 23), ("Tap entry: time / miles / km", 23), ("Tap grid: details; status: next", 23), ("Double tap: brightness / red", 23), ("Swipe: pages; hold: settings", 23)]
+        lines = [("Touchscreen controls", 32), ("Tap county: name / abbreviation", 23), ("Tap speed: mph / km/h", 23), ("Tap clock: UTC / local", 23), ("Tap entry: time / miles / km", 23), ("Tap grid: details; status: next", 23), ("Double tap: brightness / red", 23), ("Swipe: pages; hold: help / exit", 23)]
         for i, (line, size) in enumerate(lines):
             font = fit_text(draw, line, FONT_BOLD if i == 0 else FONT_REGULAR, size, WIDTH-12)
             draw.text((WIDTH//2, 20+i*39), line, font=font, fill="white", anchor="mm")
