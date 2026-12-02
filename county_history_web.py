@@ -119,7 +119,7 @@ def render_location(data):
     fields = (("State", data["state"]), ("County abbreviation", data["county_abbreviation"]),
               ("Maidenhead grid", data["grid_square"]), ("County entered (UTC)", data["entered_at_utc"]),
               ("Elapsed since entry", duration), ("GPS fix", data["gps_fix"]),
-              ("Satellites", data["satellites"]), ("Position age (seconds)", data["position_age_seconds"]))
+              ("Satellites", data["satellites_used"]), ("Position age (seconds)", data["position_age_seconds"]))
     rows = "".join(f"<div><small>{esc(k)}</small><strong>{esc(v)}</strong></div>" for k,v in fields)
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
