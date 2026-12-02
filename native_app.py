@@ -3,7 +3,7 @@
 import math
 import argparse, csv, datetime as dt, json, os, socket, threading, time
 from arGeoDetector import arGeoDetector
-from displaygeo import generateLCDImage, write_fb, HDMIMirror
+from displaygeo import generateLCDImage, write_fb, HDMIMirror, TouchUI
 from county_history_web import make_server
 
 UTC = dt.timezone.utc
@@ -256,6 +256,8 @@ def main():
     args=p.parse_args()
     state=GeoState(args.boundary,os.environ.get("GEODETECTOR_DATA","/var/lib/n4hai-geodetector"))
     state.history_port = args.history_port
+    if os.environ.get("TOUCH_ENABLED", "true").lower() != "false":
+        state.touch_ui = TouchUI(args.flip_screen)
     threading.Thread(target=gpsd_loop,args=(state,),daemon=True).start()
     server=None
     mirror=None
