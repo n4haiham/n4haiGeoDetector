@@ -72,7 +72,17 @@ class StatusCycle:
 
     def text(self, display):
         now = time.monotonic()
-        index = (0, 10, 1, 2, 3, 4, 5, 6, 7, 8, 9)[int((now - self.started) // 5) % 11]
+        order = (0, 10, 11, 12, 1, 2, 3, 4, 5, 6, 7, 8, 9)
+        index = order[int((now - self.started) // 5) % len(order)]
+        if index in (11, 12):
+            port = getattr(display, "history_port", 8081)
+            if not port:
+                return "County history: disabled"
+            host = socket.gethostname()
+            if "." not in host:
+                host += ".local"
+            path = "/" if index == 11 else "/counties.csv"
+            return f"http://{host}:{port}{path}"
         if index == 8:
             return display.gps_time_string() if hasattr(display, "gps_time_string") else "GPS time: unavailable"
         if index == 9:
