@@ -7,6 +7,7 @@ import socket
 import re
 import subprocess
 import time
+import threading
 
 
 def command(args):
@@ -70,6 +71,15 @@ class StatusCycle:
         self.cached_index = None
         self.cached_until = 0
         self.cached_text = ''
+        self.host_cache = {}
+        self.host_worker = None
+        self.host_lock = threading.Lock()
+
+    def refresh_host(self, index):
+        value = host_status(index)
+        with self.host_lock:
+            self.host_cache[index] = (time.monotonic(), value)
+            self.host_worker = None
 
     def advance(self):
         self.manual_index += 1
@@ -95,11 +105,12 @@ class StatusCycle:
         if index in (2, 3):
             return display.get_gps_status(index == 3) if hasattr(display, 'get_gps_status') else (
                 'GPS update: n/a' if index == 3 else 'GPS fix/sats: n/a')
-        if index != self.cached_index or now >= self.cached_until:
-            self.cached_text = host_status(index)
-            self.cached_index = index
-            self.cached_until = now + 1
-        return self.cached_text
+        with self.host_lock:
+            stamp, value = self.host_cache.get(index, (0, 'Loading status...'))
+            if (index not in self.host_cache or now - stamp >= 2) and self.host_worker is None:
+                self.host_worker = threading.Thread(target=self.refresh_host, args=(index,), daemon=True)
+                self.host_worker.start()
+            return value
 
 
 def status_is_bad(text):
