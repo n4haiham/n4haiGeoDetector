@@ -66,14 +66,18 @@ def host_status(index):
 class StatusCycle:
     def __init__(self):
         self.started = time.monotonic()
+        self.manual_index = 0
         self.cached_index = None
         self.cached_until = 0
         self.cached_text = ''
 
+    def advance(self):
+        self.manual_index += 1
+
     def text(self, display):
         now = time.monotonic()
         order = (0, 10, 11, 12, 1, 2, 3, 4, 5, 6, 7, 8, 9)
-        index = order[int((now - self.started) // 5) % len(order)]
+        index = order[(self.manual_index if getattr(getattr(display, "touch_ui", None), "active", False) else int((now - self.started) // 5)) % len(order)]
         if index in (11, 12):
             port = getattr(display, "history_port", 8081)
             if not port:
