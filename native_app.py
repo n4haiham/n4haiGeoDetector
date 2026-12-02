@@ -266,11 +266,14 @@ def main():
             server=make_server(state.county_log,"0.0.0.0",args.history_port,state.lock,location_provider=state.location_snapshot)
             threading.Thread(target=server.serve_forever,daemon=True).start()
         if args.hdmi_device:mirror=HDMIMirror(args.hdmi_device)
+        ui = getattr(state, 'touch_ui', None)
         while True:
+            if ui: ui.redraw.clear()
             img=generateLCDImage(state)
             write_fb(img,device=args.framebuffer,flip_screen=args.flip_screen)
             if mirror:mirror.write(img)
-            time.sleep(.5)
+            if ui: ui.redraw.wait(.5)
+            else: time.sleep(.5)
     finally:
         if server:server.shutdown();server.server_close()
         if mirror:mirror.close()
