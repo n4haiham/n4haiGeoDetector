@@ -1,0 +1,16 @@
+name: Native Python validation
+on:
+  push:
+    branches: [native-python-gps-ntp]
+  pull_request:
+    branches: [main]
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m compileall -q native_app.py arGeoDetector.py displaygeo.py county_history_web.py pi_status.py hdmi_mirror.py test_lcd.py
+      - run: bash -n scripts/install.sh scripts/run-native.sh

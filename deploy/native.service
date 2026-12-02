@@ -1,0 +1,15 @@
+[Unit]
+Description=n4haiGeoDetector native GPS LCD
+Wants=network-online.target gpsd.service chrony.service
+After=network-online.target gpsd.service chrony.service
+[Service]
+Type=simple
+User=geodetector
+Group=geodetector
+SupplementaryGroups=video
+Environment=GEODETECTOR_DATA=/var/lib/n4hai-geodetector
+ExecStart=/usr/local/bin/n4hai-geodetector-run
+Restart=on-failure
+RestartSec=5
+[Install]
+WantedBy=multi-user.target
