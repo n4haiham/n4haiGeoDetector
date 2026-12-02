@@ -20,7 +20,7 @@ from optparse import OptionParser
 
 from arGeoDetector import geoBase, geoMsg
 from county_history_web import make_server
-from pi_status import StatusCycle
+from pi_status import StatusCycle, status_is_bad
 from hdmi_mirror import HDMIMirror
 
 WIDTH = 480
@@ -291,7 +291,7 @@ def generateLCDImage(geo_display):
     status_font = fit_text(draw, status_text, FONT_REGULAR, 24, WIDTH - 40)
     left, upper, right, _ = draw.textbbox((0, 0), status_text, font=status_font)
     draw.text(((WIDTH - (right - left)) // 2 - left, 280 - upper),
-              status_text, fill="white", font=status_font)
+              status_text, fill="red" if status_is_bad(status_text) else "white", font=status_font)
     return img
 
 def main():
