@@ -304,10 +304,6 @@ class TouchUI:
                     return px,py
                 while True:
                     now = time.monotonic()
-                    if self.pending and now-self.pending[0] > .35:
-                        _,px,py = self.pending
-                        self.pending = None
-                        self.tap(px,py)
                     if not select.select([device.fd],[],[],.025)[0]: continue
                     for event in device.read():
                         if event.type == e.EV_ABS:
@@ -333,11 +329,16 @@ class TouchUI:
                                     self.pending=None
                                     self.page=2
                                     self.redraw.set()
-                                elif self.pending and now-self.pending[0]<=.35:
+                                elif self.pending and now-self.pending[0]<=.35 and abs(px-self.pending[1])<50 and abs(py-self.pending[2])<50:
+                                    _,_,_,previous = self.pending
+                                    (self.county_full,self.metric,self.local,self.distance,self.page,status_cycle.manual_index) = previous
                                     self.pending=None
                                     self.dim=(self.dim+1)%6
                                     self.redraw.set()
-                                else: self.pending=(now,px,py)
+                                else:
+                                    previous = (self.county_full,self.metric,self.local,self.distance,self.page,status_cycle.manual_index)
+                                    self.pending=(now,px,py,previous)
+                                    self.tap(px,py)
             except (OSError, ValueError) as err:
                 print(f"Touchscreen: {err}", flush=True)
             finally:
