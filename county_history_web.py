@@ -116,8 +116,14 @@ def render_location(data):
     status = "GPS valid" if valid else "GPS unavailable or stale — last known location"
     elapsed = data["seconds_in_county"]
     duration = "Unknown" if elapsed is None else f"{elapsed//3600:02d}:{elapsed//60%60:02d}:{elapsed%60:02d}"
+    entered = data["entered_at_utc"]
+    if entered:
+        try:
+            entered = datetime.datetime.fromisoformat(entered.replace("Z", "+00:00")).astimezone(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S Z")
+        except (ValueError, TypeError):
+            pass
     fields = (("State", data["state"]), ("County abbreviation", data["county_abbreviation"]),
-              ("Maidenhead grid", data["grid_square"]), ("County entered (UTC)", data["entered_at_utc"]),
+              ("Maidenhead grid", data["grid_square"]), ("County entered (UTC)", entered),
               ("Elapsed since entry", duration), ("GPS fix", data["gps_fix"]),
               ("Satellites", data["satellites_used"]), ("Position age (seconds)", data["position_age_seconds"]))
     rows = "".join(f"<div><small>{esc(k)}</small><strong>{esc(v)}</strong></div>" for k,v in fields)
