@@ -23,7 +23,8 @@ class GeoState:
         self.county_flash = 0
         self.grid_flash = 0
         self.fix = 0
-        self.sats = 0
+        self.sats = None
+        self.sats_visible = None
         self.last_tpv = None
         self.last_position = None
         self.utc = None
@@ -46,6 +47,8 @@ class GeoState:
                 "gps_valid": valid,
                 "gps_fix": self.fix,
                 "satellites": self.sats,
+                "satellites_used": self.sats,
+                "satellites_visible": self.sats_visible,
                 "position_age_seconds": age,
             }
 
@@ -78,7 +81,7 @@ class GeoState:
             if self.last_tpv is None: return "GPS update: waiting" if show_age else "GPS: waiting"
             age=int(time.monotonic()-self.last_tpv)
             if show_age: return f"GPS update: {age}s ago"
-            return f"GPS: {self.fix}D / {self.sats} sats" + (" stale" if age>15 else "")
+            return f"GPS: {self.fix}D / {self.sats if self.sats is not None else 'n/a'} sats" + (" stale" if age>15 else "")
 
     def log(self,stamp):
         with open(self.county_log,"a",newline="",encoding="utf-8") as f:
@@ -90,7 +93,17 @@ class GeoState:
         with self.lock:
             kind=msg.get("class")
             if kind=="SKY":
-                self.sats=sum(bool(x.get("used")) for x in msg.get("satellites",[]))
+                satellites = msg.get("satellites")
+                used = msg.get("uSat")
+                visible = msg.get("nSat")
+                if isinstance(used, int) and used >= 0:
+                    self.sats = used
+                elif isinstance(satellites, list):
+                    self.sats = sum(x.get("used") is True for x in satellites)
+                if isinstance(visible, int) and visible >= 0:
+                    self.sats_visible = visible
+                elif isinstance(satellites, list):
+                    self.sats_visible = len(satellites)
                 return
             if kind!="TPV": return
             self.fix=int(msg.get("mode",0) or 0)
