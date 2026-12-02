@@ -9,6 +9,7 @@ Created on 5/22/2026
 
 from PIL import Image, ImageDraw, ImageFont
 import csv
+from functools import lru_cache
 import datetime
 import os
 import signal
@@ -51,6 +52,7 @@ FONT_REGULAR = find_font([
 ])
 
 
+@lru_cache(maxsize=128)
 def load_font(font_path, size):
     if font_path:
         return ImageFont.truetype(font_path, size)
@@ -208,17 +210,12 @@ def write_fb(img, device="/dev/fb0", flip_screen=False):
     if flip_screen:
         img = img.transpose(Image.Transpose.ROTATE_180)
     img = img.convert("RGB")
-    pixels = img.load()
-
-    buf = bytearray()
-    for y in range(HEIGHT):
-        for x in range(WIDTH):
-            r, g, b = pixels[x, y]
-            rgb565 = ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)
-
-            # Framebuffer pixels are native-endian words (little-endian on Pi).
-            buf.extend(rgb565.to_bytes(2, byteorder=sys.byteorder))
-
+    # Convert channels using Pillow's C-level lookup tables, then interleave.
+    r, g, b = img.split()
+    low = Image.frombytes("L", img.size, bytes(a | c for a, c in zip(g.point([(v & 0x1c) << 3 for v in range(256)]).tobytes(), b.point([v >> 3 for v in range(256)]).tobytes())))
+    high = Image.frombytes("L", img.size, bytes(a | c for a, c in zip(r.point([v & 0xf8 for v in range(256)]).tobytes(), g.point([v >> 5 for v in range(256)]).tobytes())))
+    buf = bytearray(WIDTH * HEIGHT * 2)
+    buf[0::2], buf[1::2] = (low.tobytes(), high.tobytes()) if sys.byteorder == "little" else (high.tobytes(), low.tobytes())
     with open(device, "wb") as fb:
         fb.write(buf)
 
