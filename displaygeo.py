@@ -288,8 +288,12 @@ def generateLCDImage(geo_display):
     here_for = geo_display.get_here_for() if hasattr(geo_display, "get_here_for") else "--:--"
     entered_text = f"Entered: {entered_at} Z ({here_for} total)"
     miles = geo_display.get_travel_miles() if hasattr(geo_display, "get_travel_miles") else None
-    if miles is not None and int(time.monotonic() // 5) % 2:
-        entered_text = f"Miles traveled in county: {miles:.1f}"
+    if miles is not None:
+        phase = int(time.monotonic() // 5) % 4
+        if phase == 1:
+            entered_text = f"Miles traveled in county: {miles:.1f}"
+        elif phase == 3:
+            entered_text = f"Km traveled in county: {miles * 1.609344:.1f}"
     if hasattr(geo_display, "gps_now"):
         with geo_display.lock:
             current = geo_display.gps_now()
