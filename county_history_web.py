@@ -73,7 +73,7 @@ background:#eee;color:#151719;border-radius:6px;text-decoration:none;font-weight
 .clear {{background:#b91c1c;color:white;border:0;border-radius:6px;padding:10px 16px;font:inherit;font-weight:600;cursor:pointer}}
 </style></head><body><h1>County changes</h1>
 <p>Last 24 hours · newest first · times in GMT · refreshes every 15 seconds</p>
-<a class="download" href="/location">Current Location</a> <a class="download" href="/counties.csv" download>Download CSV</a>
+<a class="download" href="/location">Current Location</a> <a class="download" href="/location_log.csv" download>Download Location Log</a> <a class="download" href="/counties.csv" download>Download CSV</a>
 <form class="clear-form" method="post" action="/clear" onsubmit="return confirm('Are you sure you want to clear all county entries? A backup will be saved first.');">
 <input type="hidden" name="token" value="{html.escape(token, quote=True)}">
 <button class="clear" type="submit">Clear History</button></form>
@@ -177,6 +177,27 @@ def make_server(log_path, host, port, lock=None, location_provider=None):
 
         def do_GET(self):
             path = urlsplit(self.path).path
+            if path == "/location_log.csv":
+                try:
+                    with lock:
+                        file = Path(log_path).with_name("location_log.csv").open("rb")
+                        size = os.fstat(file.fileno()).st_size
+                except FileNotFoundError:
+                    self.send_error(404, "No location log yet")
+                    return
+                with file:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/csv; charset=utf-8")
+                    self.send_header("Content-Disposition", 'attachment; filename="location_log.csv"')
+                    self.send_header("Content-Length", str(size))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    while size:
+                        chunk = file.read(min(size,65536))
+                        if not chunk: break
+                        self.wfile.write(chunk)
+                        size -= len(chunk)
+                return
             if path in ("/location", "/api/v1/location"):
                 if location_provider is None:
                     self.send_error(503, "Live location unavailable")
