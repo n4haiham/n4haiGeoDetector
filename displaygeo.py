@@ -269,15 +269,24 @@ def generateLCDImage(geo_display):
                            or (grid_highlight and top == 165)) else "white"
         draw.text((x, top - upper), text, fill=fill, font=font)
     entered_at = geo_display.get_entered_at() if hasattr(geo_display, "get_entered_at") else "--:--"
-    entered_text = f"Entered at {entered_at}"
-    bbox = draw.textbbox((0, 0), entered_text, font=font_small)
-    draw.text(((WIDTH - (bbox[2] - bbox[0])) // 2, 200), entered_text,
-              fill="white", font=font_small)
     here_for = geo_display.get_here_for() if hasattr(geo_display, "get_here_for") else "--:--"
-    duration_text = f"Here for {here_for}"
-    bbox = draw.textbbox((0, 0), duration_text, font=font_small)
-    draw.text(((WIDTH - (bbox[2] - bbox[0])) // 2, 235), duration_text,
-              fill="white", font=font_small)
+    entered_text = f"Entered: {entered_at} Z ({here_for} total)"
+    if hasattr(geo_display, "gps_now"):
+        with geo_display.lock:
+            current = geo_display.gps_now()
+    else:
+        current = datetime.datetime.now(datetime.timezone.utc)
+    if current is None:
+        clock_text = "--:--:-- Z / --:--:-- (GPS stale)"
+    else:
+        utc = current.astimezone(datetime.timezone.utc)
+        local = utc.astimezone()
+        clock_text = f"{utc:%H:%M:%S} Z / {local:%H:%M:%S %Z}"
+    for text, top in ((entered_text, 200), (clock_text, 235)):
+        font = fit_text(draw, text, FONT_REGULAR, 24, WIDTH - 20)
+        left, upper, right, bottom = draw.textbbox((0, 0), text, font=font)
+        draw.text(((WIDTH - (right - left)) // 2 - left, top - upper),
+                  text, fill="white", font=font)
     status_text = status_cycle.text(geo_display)
     status_font = fit_text(draw, status_text, FONT_REGULAR, 24, WIDTH - 40)
     left, upper, right, _ = draw.textbbox((0, 0), status_text, font=status_font)
