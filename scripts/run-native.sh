@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
+set -a
 source /etc/n4hai-geodetector.env
+set +a
 fb="${FB_DEVICE:-auto}"
 if [[ "$fb" == auto ]]; then
  fb=""
