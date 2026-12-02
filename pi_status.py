@@ -3,6 +3,8 @@
 from pathlib import Path
 import datetime
 import shutil
+import socket
+import re
 import subprocess
 import time
 
@@ -16,6 +18,8 @@ def command(args):
 
 
 def host_status(index):
+    if index == 10:
+        return f"Hostname: {socket.gethostname() or 'n/a'}"
     if index == 8:
         return datetime.datetime.now(datetime.timezone.utc).strftime('%d %b %Y %H:%M:%S GMT')
     sys_root = Path('/host-sys') if Path('/host-sys').is_dir() else Path('/sys')
@@ -68,7 +72,7 @@ class StatusCycle:
 
     def text(self, display):
         now = time.monotonic()
-        index = int((now - self.started) // 5) % 10
+        index = (0, 10, 1, 2, 3, 4, 5, 6, 7, 8, 9)[int((now - self.started) // 5) % 11]
         if index == 8:
             return display.gps_time_string() if hasattr(display, "gps_time_string") else "GPS time: unavailable"
         if index == 9:
@@ -82,3 +86,30 @@ class StatusCycle:
             self.cached_index = index
             self.cached_until = now + 1
         return self.cached_text
+
+
+def status_is_bad(text):
+    """Classify the displayed reading, not the position in the cycle."""
+    value = text.lower()
+    if any(word in value for word in ("n/a", "unavailable", "waiting", "stale", "disconnected", "no fix")):
+        return True
+    if value.startswith("cpu temp:"):
+        match = re.search(r"(-?\d+(?:\.\d+)?)\s*c", value)
+        return bool(match and float(match.group(1)) >= 80)
+    if value.startswith("gps:"):
+        match = re.search(r"gps:\s*(\d+)d", value)
+        return bool(match and int(match.group(1)) < 2)
+    if value.startswith("gps update:"):
+        match = re.search(r"(\d+)s ago", value)
+        return bool(match and int(match.group(1)) > 15)
+    if value.startswith("undervolt:"):
+        return "yes" in value
+    if value.startswith("disk free:"):
+        match = re.search(r"(\d+)%", value)
+        return bool(match and int(match.group(1)) <= 10)
+    if value.startswith("wi-fi"):
+        match = re.search(r"(-?\d+(?:\.\d+)?)\s*dbm", value)
+        return bool(match and float(match.group(1)) <= -80)
+    if value.startswith("known counties:"):
+        return value.split(":", 1)[1].strip() == "0"
+    return False
