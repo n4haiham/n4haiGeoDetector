@@ -245,6 +245,7 @@ class TouchUI:
         self.page = 0
         self.dim = 0
         self.pending = None
+        self.redraw = threading.Event()
         threading.Thread(target=self.listen, daemon=True).start()
 
     def tap(self, x, y):
@@ -256,12 +257,14 @@ class TouchUI:
             else: self.distance = (self.distance + 1) % 3
         elif self.page == 1:
             self.page = 0
-        elif y < 38 and x > 320: self.metric = not self.metric
-        elif y < 115: self.county_full = not self.county_full
+        elif y < 28 and x > 365: self.metric = not self.metric
+        elif y < 120: self.county_full = not self.county_full
         elif y < 180: self.page = 1
         elif y < 230: self.local = not self.local
         elif y < 275: self.distance = (self.distance + 1) % 3
         else: status_cycle.advance()
+        print(f'Touchscreen: tap x={x:.0f} y={y:.0f} county_full={self.county_full}', flush=True)
+        self.redraw.set()
 
     def listen(self):
         try:
@@ -288,6 +291,7 @@ class TouchUI:
                 x, y = ax.value, ay.value
                 start = None
                 down = False
+                last_point = None
                 self.active = True
                 print(f"Touchscreen: connected {device.name} ({device.path})", flush=True)
                 def point():
@@ -304,7 +308,7 @@ class TouchUI:
                         _,px,py = self.pending
                         self.pending = None
                         self.tap(px,py)
-                    if not select.select([device.fd],[],[],.1)[0]: continue
+                    if not select.select([device.fd],[],[],.025)[0]: continue
                     for event in device.read():
                         if event.type == e.EV_ABS:
                             if event.code == e.ABS_X: x=event.value
@@ -314,19 +318,25 @@ class TouchUI:
                         elif event.type == e.EV_SYN and event.code == e.SYN_REPORT:
                             now = time.monotonic()
                             px,py = point()
-                            if down and start is None: start=(now,px,py)
-                            elif not down and start is not None:
+                            if down:
+                                last_point = (px,py)
+                                if start is None: start=(now,px,py)
+                            elif start is not None:
+                                if last_point is not None: px,py=last_point
                                 t,sx,sy=start
                                 start=None
                                 if abs(px-sx)>90 and abs(py-sy)<100:
                                     self.pending=None
                                     self.page=(self.page+(1 if px<sx else -1))%3
+                                    self.redraw.set()
                                 elif now-t>=.8:
                                     self.pending=None
                                     self.page=2
+                                    self.redraw.set()
                                 elif self.pending and now-self.pending[0]<=.35:
                                     self.pending=None
                                     self.dim=(self.dim+1)%6
+                                    self.redraw.set()
                                 else: self.pending=(now,px,py)
             except (OSError, ValueError) as err:
                 print(f"Touchscreen: {err}", flush=True)
