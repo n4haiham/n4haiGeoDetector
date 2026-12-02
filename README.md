@@ -165,3 +165,7 @@ Applications may poll once per second. The endpoints are disabled when HISTORY_P
 - No time shown immediately after boot: GPS must acquire a valid fix and date/time.
 
 License and original attribution are retained in `LICENSE` and source files.
+
+## Touchscreen controls
+
+The installer enables the piscreen DRM overlay (including its resistive touchscreen driver), installs python3-evdev and grants the service input access. Other LCD models may require their vendor overlay. Existing overlays are preserved. Re-run the installer to install the input dependency, then reboot. Touch is optional; without a recognized device the display uses county abbreviation, mph, UTC, entry time and automatic status rotation. With touch, tap county to toggle name/state, speed to toggle units, grid for details, entry line for time/miles/km, clock for UTC/local, status to advance. Swipe between main/details/settings; long press opens settings; double tap toggles software dimming. Settings reset on restart. Set TOUCH_ENABLED=false to disable touch. TOUCH_SWAP_XY, TOUCH_INVERT_X and TOUCH_INVERT_Y can be set to true for calibration/orientation in the service environment. Physical backlight is not controlled.
