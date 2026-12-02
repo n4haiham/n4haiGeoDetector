@@ -2,7 +2,7 @@
 set -euo pipefail
 if [[ $EUID -eq 0 ]]; then echo "Run as normal user with sudo permissions" >&2; exit 1; fi
 sudo apt-get update
-sudo apt-get install -y git python3 python3-venv python3-pip gpsd gpsd-clients chrony fbset iw fonts-dejavu-core
+sudo apt-get install -y git python3 python3-venv python3-pip gpsd gpsd-clients chrony fbset iw fonts-dejavu-core python3-evdev
 if [[ ! -d /opt/n4haiGeoDetector/.git ]]; then
   sudo git clone --branch native-python-gps-ntp https://github.com/n4haiham/n4haiGeoDetector.git /opt/n4haiGeoDetector
 else
@@ -10,10 +10,11 @@ else
   sudo git -C /opt/n4haiGeoDetector checkout native-python-gps-ntp
   sudo git -C /opt/n4haiGeoDetector pull --ff-only origin native-python-gps-ntp
 fi
-sudo python3 -m venv /opt/n4haiGeoDetector/.venv
+sudo python3 -m venv --system-site-packages /opt/n4haiGeoDetector/.venv
 sudo /opt/n4haiGeoDetector/.venv/bin/pip install -r /opt/n4haiGeoDetector/requirements.txt
 sudo groupadd -f geodetector
 id geodetector >/dev/null 2>&1 || sudo useradd --system --gid geodetector --groups video --home /var/lib/n4hai-geodetector --shell /usr/sbin/nologin geodetector
+sudo usermod -aG input geodetector
 sudo install -d -o geodetector -g geodetector /var/lib/n4hai-geodetector
 sudo install -d /opt/n4haiGeoDetector/boundaries
 [[ -e /etc/n4hai-geodetector.env ]] || sudo install -m 644 /opt/n4haiGeoDetector/deploy/native.env /etc/n4hai-geodetector.env
@@ -51,7 +52,7 @@ if [[ "${LCD_PROFILE:-piscreen}" == piscreen ]]; then
  [[ -f $boot ]] || boot=/boot/config.txt
  if [[ -f $boot ]]; then
   grep -q '^dtparam=spi=on' "$boot" || echo 'dtparam=spi=on' | sudo tee -a "$boot" >/dev/null
-  grep -q '^dtoverlay=piscreen,' "$boot" || echo 'dtoverlay=piscreen,drm,rotate=0' | sudo tee -a "$boot" >/dev/null
+  grep -Eq '^dtoverlay=piscreen(,|$)' "$boot" || echo 'dtoverlay=piscreen,drm,rotate=0' | sudo tee -a "$boot" >/dev/null
   echo "LCD overlay added; reboot required"
  else
   echo "Could not locate Raspberry Pi boot config" >&2
