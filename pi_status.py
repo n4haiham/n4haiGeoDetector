@@ -69,6 +69,8 @@ class StatusCycle:
     def text(self, display):
         now = time.monotonic()
         index = int((now - self.started) // 5) % 10
+        if index == 8:
+            return display.gps_time_string() if hasattr(display, "gps_time_string") else "GPS time: n/a"
         if index == 9:
             count = display.get_known_counties() if hasattr(display, 'get_known_counties') else 'n/a'
             return f'Known Counties: {count}'
