@@ -243,7 +243,7 @@ class TouchUI:
         self.local = False
         self.distance = 0
         self.page = 0
-        self.dim = False
+        self.dim = 0
         self.pending = None
         threading.Thread(target=self.listen, daemon=True).start()
 
@@ -324,7 +324,7 @@ class TouchUI:
                                     self.page=2
                                 elif self.pending and now-self.pending[0]<=.35:
                                     self.pending=None
-                                    self.dim=not self.dim
+                                    self.dim=(self.dim+1)%6
                                 else: self.pending=(now,px,py)
             except (OSError, ValueError):
                 pass
@@ -333,6 +333,19 @@ class TouchUI:
                 self.pending=None
                 if device: device.close()
             time.sleep(3)
+
+
+def apply_night_mode(img, ui):
+    mode = ui.dim if ui else 0
+    if not mode:
+        return img
+    level = (1.0, 0.5, 0.2)[mode % 3]
+    lut = [round(v * level) for v in range(256)]
+    if mode >= 3:
+        red = img.convert("L").point(lut)
+        black = Image.new("L", img.size, 0)
+        return Image.merge("RGB", (red, black, black))
+    return img.point(lut * 3)
 
 
 def generateLCDImage(geo_display):
@@ -362,7 +375,7 @@ def generateLCDImage(geo_display):
         for n,line in enumerate(lines):
             font = fit_text(draw,line,FONT_REGULAR,27,WIDTH-20)
             draw.text((10,n*64+15),line,font=font,fill="white")
-        return img.point(lambda v: v//3) if ui.dim else img
+        return apply_night_mode(img, ui)
     speed = geo_display.get_speed() if hasattr(geo_display, "get_speed") else None
     speed_text = ""
     if speed is not None and speed >= 0.8:
@@ -429,7 +442,7 @@ def generateLCDImage(geo_display):
     left, upper, right, _ = draw.textbbox((0, 0), status_text, font=status_font)
     draw.text(((WIDTH - (right - left)) // 2 - left, 280 - upper),
               status_text, fill="red" if status_is_bad(status_text) else "white", font=status_font)
-    return img.point(lambda v: v//3) if ui and ui.dim else img
+    return apply_night_mode(img, ui)
 
 def main():
     parser = OptionParser()
