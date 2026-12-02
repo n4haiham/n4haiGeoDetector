@@ -268,6 +268,7 @@ class TouchUI:
             import evdev
             from evdev import ecodes as e
         except ImportError:
+            print("Touchscreen: evdev not installed", flush=True)
             return
         import select
         while True:
@@ -275,7 +276,7 @@ class TouchUI:
             try:
                 for path in evdev.list_devices():
                     candidate = evdev.InputDevice(path)
-                    caps = candidate.capabilities()
+                    caps = candidate.capabilities(absinfo=False)
                     if e.BTN_TOUCH in caps.get(e.EV_KEY, []) and e.ABS_X in caps.get(e.EV_ABS, []) and e.ABS_Y in caps.get(e.EV_ABS, []):
                         device = candidate
                         break
@@ -288,6 +289,7 @@ class TouchUI:
                 start = None
                 down = False
                 self.active = True
+                print(f"Touchscreen: connected {device.name} ({device.path})", flush=True)
                 def point():
                     px = (x-ax.min)*480/max(1,ax.max-ax.min)
                     py = (y-ay.min)*320/max(1,ay.max-ay.min)
@@ -326,8 +328,8 @@ class TouchUI:
                                     self.pending=None
                                     self.dim=(self.dim+1)%6
                                 else: self.pending=(now,px,py)
-            except (OSError, ValueError):
-                pass
+            except (OSError, ValueError) as err:
+                print(f"Touchscreen: {err}", flush=True)
             finally:
                 self.active=False
                 self.pending=None
