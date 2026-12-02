@@ -34,6 +34,67 @@ class GeoState:
         self.utc_tick = None
         os.makedirs(data, exist_ok=True)
         self.county_log = os.path.join(data, "county_entries.csv")
+        self.location_log = os.path.join(data, "location_log.csv")
+        self.miles = 0.0
+        self.moving_since = None
+        self.travel_point = None
+        self.last_log_tick = None
+        self.resume_row = None
+        try:
+            with open(self.location_log, newline="", encoding="utf-8") as f:
+                for row in csv.DictReader(f):
+                    try:
+                        float(row["miles_in_county"])
+                        dt.datetime.fromisoformat(row["entered_at_utc"])
+                        self.resume_row = row
+                    except (ValueError, TypeError, KeyError):
+                        continue
+        except FileNotFoundError:
+            pass
+
+    def get_travel_miles(self):
+        with self.lock:
+            speed = self.get_speed()
+            if speed is None or speed < 4.4704 or self.moving_since is None or time.monotonic()-self.moving_since < 10:
+                return None
+            return self.miles if self.identity else None
+
+    def write_travel(self, stamp, xy, event):
+        fields = ("datetime_utc","event","state","county","county_abbr","entered_at_utc",
+                  "latitude","longitude","speed_mph","miles_in_county")
+        with open(self.location_log, "a", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            if not f.tell(): writer.writerow(fields)
+            writer.writerow((stamp.isoformat(),event,self.state,self.county,self.abbr,
+                             self.entered.isoformat(),xy[1],xy[0],
+                             round((self.get_speed() or 0)*2.236936,2),round(self.miles,6)))
+            f.flush()
+            os.fsync(f.fileno())
+
+    def track_travel(self, stamp, xy):
+        now = time.monotonic()
+        speed = self.get_speed()
+        if speed is None or speed < 4.4704:
+            self.moving_since = self.travel_point = self.last_log_tick = None
+            return
+        if self.moving_since is None:
+            self.moving_since = now
+        if now-self.moving_since < 10:
+            return
+        if self.last_log_tick is not None and now-self.last_log_tick < 5:
+            return
+        if self.travel_point is not None and self.last_log_tick is not None and now-self.last_log_tick <= 15:
+            lon1,lat1 = map(math.radians,self.travel_point)
+            lon2,lat2 = map(math.radians,xy)
+            h = math.sin((lat2-lat1)/2)**2 + math.cos(lat1)*math.cos(lat2)*math.sin((lon2-lon1)/2)**2
+            meters = 6371000*2*math.asin(math.sqrt(min(1,max(0,h))))
+            if meters < 15:
+                return
+            if meters <= 75*(now-self.last_log_tick):
+                self.miles += meters/1609.344
+        self.travel_point = xy
+        self.last_log_tick = now
+        self.write_travel(stamp,xy,"position")
 
     def location_snapshot(self):
         with self.lock:
@@ -118,6 +179,7 @@ class GeoState:
             self.last_tpv=time.monotonic()
             if self.fix<2:
                 self.speed_mps = self.speed_tick = None
+                self.moving_since = self.travel_point = self.last_log_tick = None
                 return
             if "speed" in msg:
                 speed = msg["speed"]
@@ -141,6 +203,8 @@ class GeoState:
             if county is None:
                 self.county, self.abbr, self.state = "Unknown", "UNK", ""
                 self.identity = self.entered = self.entered_tick = None
+                self.moving_since = self.travel_point = self.last_log_tick = None
+                self.miles = 0.0
                 return
             ident=(county.state_abbr,county.abbr,county.name)
             if ident != self.identity:
@@ -148,11 +212,25 @@ class GeoState:
             self.county,self.abbr,self.state=county.name,county.abbr,county.state_abbr
             stamp=self.gps_now()
             if ident!=self.identity and county.abbr not in ("UNK","-","") and stamp:
+                row = self.resume_row
+                self.resume_row = None
+                self.miles = 0.0
+                self.travel_point = self.last_log_tick = self.moving_since = None
                 self.entered=stamp
                 self.entered_tick=time.monotonic()
-                self.county_flash=time.monotonic()+60
                 self.identity=ident
-                self.log(stamp)
+                if row and (row["state"],row["county_abbr"],row["county"]) == ident:
+                    previous = dt.datetime.fromisoformat(row["entered_at_utc"])
+                    if previous <= stamp:
+                        self.entered = previous
+                        self.entered_tick -= (stamp-previous).total_seconds()
+                        self.miles = float(row["miles_in_county"])
+                else:
+                    self.county_flash=time.monotonic()+60
+                    self.log(stamp)
+                self.write_travel(stamp,xy,"visit")
+            if stamp and self.identity == ident:
+                self.track_travel(stamp,xy)
 
 def gpsd_loop(state):
     while True:
