@@ -3,7 +3,7 @@
 import math
 import argparse, csv, datetime as dt, json, os, socket, threading, time
 from arGeoDetector import arGeoDetector
-from displaygeo import generateLCDImage, write_fb, HDMIMirror, TouchUI
+from displaygeo import generateLCDImage, LCDRenderer, HDMIMirror, TouchUI
 from county_history_web import make_server
 
 UTC = dt.timezone.utc
@@ -266,12 +266,13 @@ def main():
             server=make_server(state.county_log,"0.0.0.0",args.history_port,state.lock,location_provider=state.location_snapshot)
             threading.Thread(target=server.serve_forever,daemon=True).start()
         if args.hdmi_device:mirror=HDMIMirror(args.hdmi_device)
+        renderer = LCDRenderer(args.framebuffer, args.flip_screen)
         ui = getattr(state, 'touch_ui', None)
         while True:
             if ui: ui.redraw.clear()
             img=generateLCDImage(state)
-            write_fb(img,device=args.framebuffer,flip_screen=args.flip_screen)
-            if mirror:mirror.write(img)
+            changed = renderer.render(img)
+            if mirror and changed:mirror.write(img)
             if ui: ui.redraw.wait(.5)
             else: time.sleep(.5)
     finally:
