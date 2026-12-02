@@ -125,6 +125,7 @@ def main():
     p.add_argument("--history-port",type=int,default=8081)
     args=p.parse_args()
     state=GeoState(args.boundary,os.environ.get("GEODETECTOR_DATA","/var/lib/n4hai-geodetector"))
+    state.history_port = args.history_port
     threading.Thread(target=gpsd_loop,args=(state,),daemon=True).start()
     server=None
     mirror=None
