@@ -46,7 +46,6 @@ class GeoState:
                 "seconds_in_county": max(0, int(now-self.entered_tick)) if self.entered_tick is not None else None,
                 "gps_valid": valid,
                 "gps_fix": self.fix,
-                "satellites": self.sats,
                 "satellites_used": self.sats,
                 "satellites_visible": self.sats_visible,
                 "position_age_seconds": age,
