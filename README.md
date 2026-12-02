@@ -49,11 +49,51 @@ Edit `/etc/n4hai-geodetector.env`. Restart the app for display changes, and **re
 | `BOUNDARY_FILE` | `/opt/n4haiGeoDetector/boundaries` | Single KML or directory of KML files |
 | `NTP_ALLOW` | `192.168.0.0/16` | Subnet allowed to query the Pi's NTP service; **tighten to your actual LAN** |
 
+### Configure county boundary files
+
+The default directory is `/opt/n4haiGeoDetector/boundaries`. KML files are not included in Git. Copy your state overlays there or choose another location.
+
+Edit the service configuration:
+
 ```bash
-sudo systemctl status n4hai-geodetector
-sudo journalctl -u n4hai-geodetector -f
-sudo systemctl restart n4hai-geodetector
+sudo nano /etc/n4hai-geodetector.env
 ```
+
+Set an absolute path to a directory containing KML files:
+
+```ini
+BOUNDARY_FILE=/opt/n4haiGeoDetector/boundaries
+```
+
+Alternatively, specify one file, for example:
+
+```ini
+BOUNDARY_FILE=/opt/n4haiGeoDetector/boundaries/OverlayOhio.kml
+```
+
+Use your actual filename. Keep the state overlay naming convention and ensure the `geodetector` service user can read the files and traverse their parent directories. Check readable KML files in the default directory:
+
+```bash
+sudo -u geodetector find /opt/n4haiGeoDetector/boundaries -maxdepth 1 -iname '*.kml' -readable
+```
+
+Save and restart the application after changing the path or adding, replacing, or removing KML files. No Docker rebuild is required. Check the service log and the LCD's Known Counties count to verify loading.
+
+### Manage the application
+
+| Action | Command |
+| --- | --- |
+| Check status | `sudo systemctl status n4hai-geodetector` |
+| Restart (reload configuration and KML files) | `sudo systemctl restart n4hai-geodetector` |
+| Stop | `sudo systemctl stop n4hai-geodetector` |
+| Start | `sudo systemctl start n4hai-geodetector` |
+| Enable automatic startup | `sudo systemctl enable n4hai-geodetector` |
+| Disable automatic startup | `sudo systemctl disable n4hai-geodetector` |
+| View recent logs | `sudo journalctl -u n4hai-geodetector -n 50 --no-pager` |
+| Follow live logs | `sudo journalctl -u n4hai-geodetector -f` |
+| Inspect service configuration | `sudo systemctl cat n4hai-geodetector` |
+
+Press Ctrl+C to exit live log viewing without stopping the application. Disabling automatic startup does not stop a running service unless you also use `--now`. The installer enables startup at boot. Restarting the application does not require restarting gpsd or chrony.
 
 The display and web history share the same Python process; the browser page refreshes every 15 seconds. Logs are stored in `/var/lib/n4hai-geodetector/county_entries.csv`.
 
