@@ -91,6 +91,9 @@ class StatusCycle:
 def status_is_bad(text):
     """Classify the displayed reading, not the position in the cycle."""
     value = text.lower()
+    # Offline mobile operation is normal; network status is informational.
+    if value.startswith(("wi-fi", "ip:")):
+        return False
     if any(word in value for word in ("n/a", "unavailable", "waiting", "stale", "disconnected", "no fix")):
         return True
     if value.startswith("cpu temp:"):
@@ -107,9 +110,6 @@ def status_is_bad(text):
     if value.startswith("disk free:"):
         match = re.search(r"(\d+)%", value)
         return bool(match and int(match.group(1)) <= 10)
-    if value.startswith("wi-fi"):
-        match = re.search(r"(-?\d+(?:\.\d+)?)\s*dbm", value)
-        return bool(match and float(match.group(1)) <= -80)
     if value.startswith("known counties:"):
         return value.split(":", 1)[1].strip() == "0"
     return False
