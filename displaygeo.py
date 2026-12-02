@@ -257,10 +257,10 @@ class TouchUI:
         elif self.page == 1:
             self.page = 0
         elif y < 38 and x > 320: self.metric = not self.metric
-        elif y < 145: self.county_full = not self.county_full
-        elif y < 195: self.page = 1
-        elif y < 230: self.distance = (self.distance + 1) % 3
-        elif y < 275: self.local = not self.local
+        elif y < 115: self.county_full = not self.county_full
+        elif y < 180: self.page = 1
+        elif y < 230: self.local = not self.local
+        elif y < 275: self.distance = (self.distance + 1) % 3
         else: status_cycle.advance()
 
     def listen(self):
@@ -384,33 +384,23 @@ def generateLCDImage(geo_display):
     speed_font = load_font(FONT_BOLD, 18)
     speed_width = draw.textlength(speed_text, font=speed_font) if speed_text else 0
     county_label = county if ui and ui.county_full else county_abbr
-    abbreviation_font = fit_text(draw, county_label, FONT_BOLD, 72,
-                                 int(WIDTH - 40 - 2 * speed_width))
-    county_font = fit_text(draw, county, FONT_REGULAR, 48, WIDTH - 40)
-    highlight = (geo_display.highlight_county()
-                 if hasattr(geo_display, "highlight_county") else False)
-    if highlight:
-        draw.rectangle((10, 8, WIDTH - 11, 135), fill="white")
-    grid_highlight = (geo_display.highlight_grid()
-                      if hasattr(geo_display, "highlight_grid") else False)
-
-    # Center each line using its visible bounds, including font bearings.
-    for text, font, top in (
-        (county_label, abbreviation_font, 45),
-        (grid, font_med, 150),
+    county_top = 30 if speed_text else 0
+    abbreviation_font = fit_text(draw, county_label, FONT_BOLD, 112 if not speed_text else 100, WIDTH - 4)
+    grid_font = fit_text(draw, grid, FONT_BOLD, 64, WIDTH - 4)
+    highlight = geo_display.highlight_county() if hasattr(geo_display, "highlight_county") else False
+    grid_highlight = geo_display.highlight_grid() if hasattr(geo_display, "highlight_grid") else False
+    for label, font, top, flash in (
+        (county_label, abbreviation_font, county_top, highlight),
+        (grid, grid_font, 120, grid_highlight),
     ):
-        left, upper, right, _bottom = draw.textbbox((0, 0), text, font=font)
+        left, upper, right, bottom = draw.textbbox((0, 0), label, font=font)
         x = (WIDTH - (right - left)) // 2 - left
-        if grid_highlight and top == 150:
-            draw.rectangle((x + left - 12, top - 5,
-                            x + right + 12, top + _bottom - upper + 5), fill="white")
-        fill = "black" if ((highlight and top == 45)
-                           or (grid_highlight and top == 150)) else "white"
-        draw.text((x, top - upper), text, fill=fill, font=font)
+        if flash:
+            draw.rectangle((0, top, WIDTH - 1, top + bottom - upper), fill="white")
+        draw.text((x, top - upper), label, fill="black" if flash else "white", font=font)
     if speed_text:
         left, upper, right, bottom = draw.textbbox((0, 0), speed_text, font=speed_font)
-        draw.text((WIDTH - 14 - right, 12 - upper), speed_text,
-                  fill="black" if highlight else "white", font=speed_font)
+        draw.text((WIDTH - 4 - right, 2 - upper), speed_text, fill="white", font=speed_font)
     entered_at = geo_display.get_entered_at() if hasattr(geo_display, "get_entered_at") else "--:--"
     here_for = geo_display.get_here_for() if hasattr(geo_display, "get_here_for") else "--:--"
     entered_text = f"Entered: {entered_at} Z ({here_for} total)"
@@ -432,8 +422,8 @@ def generateLCDImage(geo_display):
         utc = current.astimezone(datetime.timezone.utc)
         local = utc.astimezone()
         clock_text = f"{local:%H:%M:%S %Z}" if ui and ui.local else f"{utc:%H:%M:%S} Z"
-    for text, top in ((entered_text, 200), (clock_text, 235)):
-        font = fit_text(draw, text, FONT_REGULAR, 24, WIDTH - 20)
+    for text, top, size in ((clock_text, 185, 40), (entered_text, 238, 26)):
+        font = fit_text(draw, text, FONT_REGULAR, size, WIDTH - 4)
         left, upper, right, bottom = draw.textbbox((0, 0), text, font=font)
         draw.text(((WIDTH - (right - left)) // 2 - left, top - upper),
                   text, fill="white", font=font)
