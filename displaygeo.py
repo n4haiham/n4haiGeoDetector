@@ -18,9 +18,7 @@ import threading
 import time
 from optparse import OptionParser
 
-from arGeoDetector import arGeoDetector
-import json
-import socket
+from arGeoDetector import geoBase, geoMsg
 from county_history_web import make_server
 from pi_status import StatusCycle
 from hdmi_mirror import HDMIMirror
@@ -65,82 +63,55 @@ font_small = load_font(FONT_REGULAR, 24)
 status_cycle = StatusCycle()
 
 
-class GeoDisplay:
-    """GPSD-fed location state, retaining the legacy KML geometry engine."""
+class GeoDisplay(geoBase):
     def __init__(self, opts):
-        self.lock = threading.RLock()
-        self.county, self.county_abbr, self.grid, self.state_abbr = "Unknown", "UNK", "------", ""
-        self.last_county = self.last_grid = None
-        self.entered_at = self.entered_monotonic = None
-        self.county_highlight_until = self.grid_highlight_until = 0.0
-        self.gps_fix = self.gps_satellites = 0
-        self.gps_update_at = self.gps_datetime = self.gps_timestamp_monotonic = None
-        self.stop_event = threading.Event()
+        self.lock = threading.Lock()
+        self.county = "Unknown"
+        self.county_abbr = "UNK"
+        self.grid = "------"
+        self.status = ""
         self.detector_thread = None
-        self.opts = opts
-        data = os.environ.get("GEODETECTOR_DATA", os.path.expanduser("~/.config/arGeoDetector"))
-        os.makedirs(data, exist_ok=True)
-        self.county_log = os.path.join(data, "county_entries.csv")
-        self.geoDet = arGeoDetector(None, self.geoCB)
-        self.geoDet.loadBoundaries(opts.bndfile or os.environ.get("BOUNDARY_FILE") or
-                                   os.path.join(os.path.dirname(__file__), "boundaries"))
+        self.state_abbr = ""
+        self.entered_at = None
+        self.entered_monotonic = None
+        self.last_county = None
+        self.county_highlight_until = 0.0
+        self.grid_highlight_until = 0.0
+        self.last_grid = None
+        self.gps_fix = None
+        self.gps_satellites = None
+        self.gps_update_at = None
+        super().__init__(opts, self.geoCB)
+        self.county_log = os.path.join(self.appDirs.user_config_dir, "county_entries.csv")
+        self.log_county_event("startup")
 
-    def gps_now(self):
-        with self.lock:
-            if self.gps_datetime is None or self.gps_timestamp_monotonic is None:
-                return None
-            age = time.monotonic() - self.gps_timestamp_monotonic
-            if age > 15:
-                return None
-            return self.gps_datetime + datetime.timedelta(seconds=max(0, age))
-
-    def gps_time_string(self):
-        t = self.gps_now()
-        return t.strftime("%d %b %Y %H:%M:%S GMT") if t else "GPS time: waiting/stale"
+        bnd = self.config.get('BOUNDARY','file', fallback=None)
+        if bnd:
+            self.geoDet.loadBoundaries(bnd)
 
     def geoCB(self, msg):
-        pass
-
-    def update_report(self, report):
+        msg_type, value = msg
         with self.lock:
-            kind = report.get("class")
-            if kind == "SKY":
-                self.gps_satellites = sum(1 for s in report.get("satellites", []) if s.get("used"))
-                return
-            if kind != "TPV":
-                return
-            self.gps_fix = int(report.get("mode", 0) or 0)
-            self.gps_update_at = time.monotonic()
-            if self.gps_fix >= 2 and report.get("time"):
-                try:
-                    self.gps_datetime = datetime.datetime.fromisoformat(
-                        report["time"].replace("Z", "+00:00")).astimezone(datetime.timezone.utc)
-                    self.gps_timestamp_monotonic = time.monotonic()
-                except (ValueError, TypeError):
-                    pass
-            if self.gps_fix < 2 or "lon" not in report or "lat" not in report:
-                return
-            xy = (float(report["lon"]), float(report["lat"]))
-            if not (-180 <= xy[0] <= 180 and -90 <= xy[1] <= 90):
-                return
-            grid = self.geoDet.calcGridSquare(xy)
-            county = self.geoDet.findCAIC(xy)
-            if county is None:
-                return
-            if grid != self.last_grid:
-                self.grid_highlight_until = time.monotonic() + 1
-                self.last_grid = grid
-            self.grid = grid
-            ident = county.state_abbr, county.abbr, county.name
-            self.county, self.county_abbr, self.state_abbr = county.name, county.abbr, county.state_abbr
-            if county.abbr not in ("UNK", "-", "") and ident != self.last_county:
-                stamp = self.gps_now()
-                if stamp:
-                    self.entered_at = stamp
+            if msg_type == geoMsg.GRID:
+                if value not in ("", "-", "------") and value != self.last_grid:
+                    self.grid_highlight_until = time.monotonic() + 1
+                    self.last_grid = value
+                self.grid = value
+            elif msg_type == geoMsg.CNTY:
+                self.county, self.county_abbr = value[:2]
+                self.state_abbr = value[2] if len(value) > 2 else ""
+                identity = (self.state_abbr, self.county_abbr, self.county)
+                if self.county_abbr not in ("", "UNK", "-") and identity != self.last_county:
+                    self.entered_at = datetime.datetime.now(datetime.timezone.utc)
                     self.entered_monotonic = time.monotonic()
                     self.county_highlight_until = self.entered_monotonic + 60
-                    self.last_county = ident
-                    self.log_county_event("county_entered", stamp)
+                    self.last_county = identity
+                    self.log_county_event("county_entered", self.entered_at)
+            elif msg_type == geoMsg.STAT:
+                self.status = value
+            elif msg_type == geoMsg.GPS_STATUS:
+                self.gps_fix, self.gps_satellites = value
+                self.gps_update_at = time.monotonic()
 
     def get_county_grid(self):
         with self.lock:
@@ -152,12 +123,13 @@ class GeoDisplay:
     def get_gps_status(self, show_age=False):
         with self.lock:
             if self.gps_update_at is None:
-                return "GPS update: waiting" if show_age else "GPS fix/sats: waiting"
-            age = int(max(0, time.monotonic() - self.gps_update_at))
+                return 'GPS update: waiting' if show_age else 'GPS fix/sats: waiting'
+            age = max(0, int(time.monotonic() - self.gps_update_at))
             if show_age:
-                return f"GPS update: {age}s ago"
-            fix = "3D" if self.gps_fix >= 3 else "2D" if self.gps_fix == 2 else "No fix"
-            return f"GPS: {fix} / {self.gps_satellites} sats" + (" (stale)" if age > 15 else "")
+                return f'GPS update: {age}s ago'
+            fixes = {0: 'No fix', 1: 'GPS', 2: 'DGPS', 4: 'RTK', 5: 'Float RTK', 6: 'Estimated'}
+            label = fixes.get(self.gps_fix, f'Quality {self.gps_fix}')
+            return f"GPS: {label} / {self.gps_satellites} sats" + (' (stale)' if age > 15 else '')
 
     def get_entered_at(self):
         with self.lock:
@@ -167,52 +139,56 @@ class GeoDisplay:
         with self.lock:
             if self.entered_monotonic is None:
                 return "--:--"
-            hours, minutes = divmod(max(0, int((time.monotonic() - self.entered_monotonic) // 60)), 60)
+            minutes = max(0, int((time.monotonic() - self.entered_monotonic) // 60))
+            hours, minutes = divmod(minutes, 60)
             return f"{hours:02d}:{minutes:02d}"
 
     def highlight_county(self):
         with self.lock:
-            return time.monotonic() < self.county_highlight_until
+            return (self.county_abbr not in ("", "UNK", "-")
+                    and time.monotonic() < self.county_highlight_until)
 
     def highlight_grid(self):
         with self.lock:
-            return time.monotonic() < self.grid_highlight_until
+            return (self.grid not in ("", "-", "------")
+                    and time.monotonic() < self.grid_highlight_until)
 
-    def log_county_event(self, event, stamp):
-        with open(self.county_log, "a", newline="", encoding="utf-8") as f:
-            writer = csv.writer(f)
-            if f.tell() == 0:
+    def log_county_event(self, event, timestamp=None):
+        timestamp = timestamp or datetime.datetime.now(datetime.timezone.utc)
+        with open(self.county_log, "a", newline="", encoding="utf-8") as output:
+            writer = csv.writer(output)
+            if output.tell() == 0:
                 writer.writerow(["datetime_gmt", "event", "grid_square", "county", "county_abbr", "state_abbr"])
-            writer.writerow([stamp.strftime("%Y-%m-%d %H:%M:%S GMT"), event,
+            writer.writerow([timestamp.strftime("%Y-%m-%d %H:%M:%S GMT"), event,
                              self.grid, self.county, self.county_abbr, self.state_abbr])
 
-    def _gpsd_worker(self):
-        while not self.stop_event.is_set():
-            try:
-                with socket.create_connection((self.opts.gps_host, self.opts.gps_port), timeout=10) as conn:
-                    conn.settimeout(20)
-                    conn.sendall(b'?WATCH={"enable":true,"json":true};\n')
-                    with conn.makefile("r", encoding="utf-8", errors="replace") as stream:
-                        while not self.stop_event.is_set():
-                            line = stream.readline()
-                            if not line:
-                                break
-                            try:
-                                self.update_report(json.loads(line))
-                            except (ValueError, TypeError):
-                                continue
-            except OSError as exc:
-                print(f"gpsd: {exc}", file=sys.stderr, flush=True)
-            self.stop_event.wait(3)
-
     def start_detector(self):
-        self.detector_thread = threading.Thread(target=self._gpsd_worker, daemon=True)
-        self.detector_thread.start()
+        if self.mode == 1:
+            self.detector_thread = threading.Thread(
+                target=self.geoDet.replayFile,
+                args=(self.replayFile, 0.001),
+                daemon=True
+            )
+            self.detector_thread.start()
+            return
+
+        try:
+            self.serial.port = self.config.get('SERIAL','port')
+            self.serial.baudrate = int(self.config.get('SERIAL','rate', fallback=4800))
+        except Exception:
+            print("Error: Serial port parameters not provided! Pass --port parameter.", file=sys.stderr)
+            sys.exit(1)
+
+        self.geoDet.mode = 1
+        self.geoDet.state = 1
+        self.geoDet.start()
+        self.detector_thread = self.geoDet
 
     def stop_detector(self):
-        self.stop_event.set()
-        if self.detector_thread:
-            self.detector_thread.join(timeout=2)
+        self.geoDet.stop()
+        if self.detector_thread and self.detector_thread.is_alive():
+            self.detector_thread.join(timeout=5)
+        self.writeSettings()
 
 
 def cmd(c):
@@ -311,9 +287,8 @@ def generateLCDImage(geo_display):
 
 def main():
     parser = OptionParser()
-    parser.add_option("--gps-host", default="127.0.0.1", help="gpsd hostname")
-    parser.add_option("--gps-port", type="int", default=2947, help="gpsd TCP port")
-    parser.add_option("--framebuffer", default=os.environ.get("FB_DEVICE", "/dev/fb0"), help="LCD framebuffer")
+    parser.add_option("-p", "--port", dest="port",
+                    help="GPS serial port")
     parser.add_option("-r", "--rate", dest="rate",type="int",
                     help="GPS serial rate")
     parser.add_option("-n", "--nmea", dest="nmeaFile",
@@ -336,7 +311,8 @@ def main():
     hdmi = None
 
     def sigint(_sig, _frame):
-        raise KeyboardInterrupt
+        geo_display.stop_detector()
+        sys.exit(0)
 
     signal.signal(signal.SIGINT, sigint)
     signal.signal(signal.SIGTERM, sigint)
@@ -352,16 +328,14 @@ def main():
             print(f"County history available on port {opts.history_port}", flush=True)
         geo_display.start_detector()
         while True:
-            if (geo_display.detector_thread
+            if (geo_display.mode == 0 and geo_display.detector_thread
                     and not geo_display.detector_thread.is_alive()):
-                raise RuntimeError("GPS thread stopped")
+                raise RuntimeError("GPS detector stopped; restarting the container is required")
             img = generateLCDImage(geo_display)
-            write_fb(img, device=opts.framebuffer, flip_screen=opts.flip_screen)
+            write_fb(img, flip_screen=opts.flip_screen)
             if hdmi:
                 hdmi.write(img)
             time.sleep(0.2)
-    except KeyboardInterrupt:
-        pass
     finally:
         if hdmi:
             hdmi.close()
